@@ -1702,7 +1702,6 @@ async function route(req, res, url) {
         return json(res, 200, { ok: true });
       }
       if (url.pathname === "/api/twilio/voice/incoming") {
-        if (!features(state).incomingCalls) return json(res, 403, { error: "Incoming calls are switched off." });
         const sid = String(params.CallSid || "");
         if (!/^CA[0-9a-f]{32}$/i.test(sid) || !state.connection.selectedNumber || phoneKey(params.To) !== phoneKey(state.connection.selectedNumber)) return json(res, 400, { error: "Unknown incoming number or call." });
         const from = cleanText(params.From, 40) || "Unknown caller";
@@ -3268,7 +3267,17 @@ async function route(req, res, url) {
       if (!state.connection?.selectedNumber) return json(res, 409, { error: "Connect Twilio and select a number first." });
       const voiceUrl = incomingUrl(req, currentWorkspace(), "incoming");
       if (voiceUrl.protocol !== "https:" || /^(localhost|127\.0\.0\.1|\[::1\])$/i.test(voiceUrl.hostname)) return json(res, 409, { error: "Start Open Dialer with its public HTTPS tunnel before setting up incoming calls." });
-      return json(res, 200, { number: state.connection.selectedNumber, voiceUrl: voiceUrl.toString(), smsUrl: incomingUrl(req, currentWorkspace(), "incoming-sms").toString(), automatic: Boolean(state.connection.incomingRouting), routingError: incomingRoutingErrors.get(currentWorkspace()) || "" });
+      const smsUrl = incomingUrl(req, currentWorkspace(), "incoming-sms").toString();
+      let voiceStatus = "unknown", smsStatus = "unknown", routingError = "";
+      try {
+        const connection = state.connection;
+        const current = await twilioGet(connection, `https://api.twilio.com/2010-04-01/Accounts/${connection.accountSid}/IncomingPhoneNumbers/${connection.selectedNumberSid}.json`);
+        voiceStatus = current.voice_url === voiceUrl.toString() && current.voice_method === "POST" && !current.voice_application_sid && !current.trunk_sid ? "connected" : "needs_attention";
+        smsStatus = current.sms_url === smsUrl && current.sms_method === "POST" && !current.sms_application_sid ? "connected" : "needs_attention";
+      } catch {
+        routingError = "Could not check Twilio routing. Check the connection and try again.";
+      }
+      return json(res, 200, { number: state.connection.selectedNumber, voiceUrl: voiceUrl.toString(), smsUrl, automatic: Boolean(state.connection.incomingRouting), routingError, voiceStatus, smsStatus });
     }
     if (url.pathname === "/api/twilio/incoming-setup" && req.method === "POST") {
       const state = await readState();
@@ -3303,7 +3312,7 @@ async function route(req, res, url) {
         Object.assign(fresh.connection, { apiKeySid: connection.apiKeySid, apiKeySecret: connection.apiKeySecret, twimlAppSid: connection.twimlAppSid, twimlAppVoiceUrl: connection.twimlAppVoiceUrl });
       });
       const keySecret = unseal(connection.apiKeySecret);
-      return json(res, 200, { token: voiceAccessToken({ accountSid: connection.accountSid, keySid: connection.apiKeySid, keySecret, appSid: connection.twimlAppSid, identity: operatorIdentity(currentWorkspace()), allowIncoming: isOwner() && !isActing() && features(state).incomingCalls }) });
+      return json(res, 200, { token: voiceAccessToken({ accountSid: connection.accountSid, keySid: connection.apiKeySid, keySecret, appSid: connection.twimlAppSid, identity: operatorIdentity(currentWorkspace()), allowIncoming: isOwner() && !isActing() }) });
     }
     if (url.pathname === "/api/calls/browser-start" && req.method === "POST") {
       const { leadId, campaign } = await getBody(req);
