@@ -1743,7 +1743,7 @@ function App() {
     fields: state.settings?.fields,
     onRefresh: refresh,
     onNotice: setNotice,
-    incomingActive: Boolean(incoming || activeCall),
+    listening,
     onOpenCalls: () => { setCallsView("incoming"); setScreen("calls"); },
     onRunSetup: () => setWizard("open"),
   };
@@ -2409,23 +2409,30 @@ function Unibox({ messages, markers, leads, onRefresh, onCompose, onOpenLead, on
 }
 
 function IncomingSetup({ localSetup }: { localSetup: boolean }) {
-  const [setup, setSetup] = useState<{ number: string; voiceUrl: string; smsUrl: string; automatic: boolean; routingError: string } | null>(null);
+  type Routing = { number: string; voiceUrl: string; smsUrl: string; automatic: boolean; routingError: string; voiceStatus: string; smsStatus: string };
+  const [setup, setSetup] = useState<Routing | null>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
-  const load = () => api<{ number: string; voiceUrl: string; smsUrl: string; automatic: boolean; routingError: string }>("/api/twilio/incoming-setup").then(setSetup).catch((cause) => setError(cause instanceof Error ? cause.message : "Could not load the setup."));
+  const [connected, setConnected] = useState(false);
+  const load = () => api<Routing>("/api/twilio/incoming-setup").then((value) => { setSetup(value); setError(""); }).catch((cause) => { setSetup(null); setError(cause instanceof Error ? cause.message : "Could not load the setup."); });
+  useEffect(() => { void load(); const timer = window.setInterval(() => void load(), 60000); return () => window.clearInterval(timer); }, []);
   const connect = async () => {
-    setBusy(true); setError("");
-    try { await api("/api/twilio/incoming-setup", { method: "POST" }); await load(); }
+    setBusy(true); setError(""); setConnected(false);
+    try { await api("/api/twilio/incoming-setup", { method: "POST" }); setConnected(true); await load(); }
     catch (cause) { setError(cause instanceof Error ? cause.message : "Could not connect the number."); }
     finally { setBusy(false); }
   };
-  return <details className="incoming-setup" onToggle={(event) => { if (!event.currentTarget.open) return; setError(""); void load(); }}>
-    <summary>Set up incoming calls and texts</summary>
+  const status = (value: string) => value === "connected" ? "Connected to this server" : value === "needs_attention" ? "Needs attention" : "Unable to check";
+  return <div className="incoming-setup">
     <div>
-      <p>Connect your Twilio number to receive calls and texts here. Open Dialer will update its addresses automatically when your public address changes.</p>
-      <p><b>Before connecting:</b> this replaces the number's existing call and message webhook routing. Check any existing Twilio Function, forwarding or other app first. A Twilio Messaging Service may use its own incoming message routing.</p>
-      {setup && <><p>{setup.routingError ? setup.routingError : setup.automatic ? "Automatic routing is enabled." : "Automatic routing is not connected yet."}</p><button type="button" className="quiet-button" disabled={busy} onClick={() => void connect()}>{busy ? "Connecting…" : setup.automatic ? "Reconnect number" : "Connect calls and texts"}</button></>}
-      {error ? <p className="form-error" role="alert">{error} If the app was updated while running, restart Open Dialer and refresh this page, then try again.</p> : setup ? <div className="incoming-setup__addresses"><label>Voice webhook for {setup.number}<input readOnly value={setup.voiceUrl} onFocus={(event) => event.currentTarget.select()} /></label><label>Incoming message webhook for {setup.number}<input readOnly value={setup.smsUrl} onFocus={(event) => event.currentTarget.select()} /></label></div> : <p>Loading your webhook addresses…</p>}
+      <p>Incoming calls and texts use your connected Twilio number. Open Dialer can update its addresses when your public address changes.</p>
+      {setup && <><p><b>{setup.number}</b></p><p>Incoming calls: <b>{status(setup.voiceStatus)}</b><br />Incoming texts: <b>{status(setup.smsStatus)}</b></p><p>Routing is checked with Twilio every minute. This does not verify delivery or that the public server is reachable. A Messaging Service may route texts separately.</p>{setup.routingError && <p role="alert">{setup.routingError}</p>}<button type="button" className="quiet-button" disabled={busy} onClick={() => void connect()}>{busy ? "Connecting…" : setup.automatic ? "Reconnect number" : "Connect calls and texts"}</button>{" "}<button type="button" className="quiet-button" disabled={busy} onClick={() => { setError(""); setConnected(false); void load(); }}>Refresh status</button></>}
+      {busy && <p role="status">Connecting your number to incoming calls and texts…</p>}
+      {connected && <p role="status">Connected. Twilio confirmed the incoming call and text addresses. Test a call and a text to check delivery.</p>}
+      {error && <p className="form-error" role="alert">{error}</p>}
+      {!setup && error && <button type="button" className="quiet-button" onClick={() => { setError(""); void load(); }}>Retry status check</button>}
+      {setup ? <details><summary>Advanced: webhook addresses</summary><div className="incoming-setup__addresses"><label>Voice webhook for {setup.number}<input readOnly value={setup.voiceUrl} onFocus={(event) => event.currentTarget.select()} /></label><label>Incoming message webhook for {setup.number}<input readOnly value={setup.smsUrl} onFocus={(event) => event.currentTarget.select()} /></label></div></details> : !error && <p>Checking connection…</p>}
+      <p>Connecting or reconnecting replaces this number's existing call and message webhook routing. Check any existing forwarding, Twilio Function or other app first.</p>
       <h3>Check your setup</h3>
       <ol>
         {localSetup ? <li>Keep Open Dialer and its startup window running. Start it with <b>Start Open Dialer.bat</b> so Twilio can reach it through the tunnel.</li> : <li>Keep your Open Dialer server and its public HTTPS address available so Twilio can reach it.</li>}
@@ -2434,7 +2441,7 @@ function IncomingSetup({ localSetup }: { localSetup: boolean }) {
       </ol>
       {localSetup ? <p>After a restart, Open Dialer updates the temporary tunnel address automatically. Calls and texts cannot reach it while your computer or tunnel is offline.</p> : <p>Calls and texts cannot reach Open Dialer while the server or its public connection is offline.</p>}
     </div>
-  </details>;
+  </div>;
 }
 
 function CallHistory({
@@ -6611,7 +6618,6 @@ function setupSteps(state: State, localSetup: boolean): SetupStep[] {
   return [
     { done: Boolean(state.connection), title: "Connect your Twilio account", body: "Paste your Account SID and Auth Token here and press Validate. Both are on your Twilio Console home page; the link above the fields opens it. They're checked and stored encrypted.", target: "settings", action: "Open Settings", screen: "settings", spot: "twilio" },
     { done: Boolean(state.connection?.selectedNumber), title: "Pick the number leads will see", body: "Once Twilio is connected, your numbers are listed here. Choose the one leads see as caller ID and save it. Need a number? The link here opens your Twilio numbers.", target: "settings", action: "Open Settings", screen: "settings", spot: "number,twilio" },
-    { done: featuresOf(state).incomingCalls, title: "Turn on incoming calls", body: localSetup ? "Open Incoming calls and texts in Settings, connect your number, and start listening from Calls. Keep this computer and its tunnel running." : "Open Incoming calls and texts in Settings, connect your number, and start listening from Calls. Keep your server and its public address online.", target: "settings", action: "Open Settings", optional: true, screen: "settings", spot: "settings-incoming" },
     { done: Boolean(state.connection), title: "Choose how you take calls", body: "\"In this app\" plays calls through your browser: use a headset and allow the microphone. You can switch to Zoiper or your phone here instead.", target: "settings", action: "Open Settings", screen: "settings", spot: "answer-on,twilio" },
     // Optional: whether Twilio can reach the app depends on the address it was opened at (localhost never counts),
     // so as a required step it flickered and could never tick off for good.
@@ -7141,7 +7147,7 @@ function Settings({
   wallpaper,
   onWallpaper,
   onOpenLead,
-  incomingActive,
+  listening,
   onOpenCalls,
   onOpenVoicemails,
   onRunSetup,
@@ -7159,7 +7165,7 @@ function Settings({
   wallpaper: string;
   onWallpaper: (value: string) => void;
   onOpenLead: (id: string) => void;
-  incomingActive: boolean;
+  listening: "off" | "connecting" | "ready" | "error";
   onOpenCalls: () => void;
   onOpenVoicemails: () => void;
   fullState: State;
@@ -7187,7 +7193,7 @@ function Settings({
   const owner = me.role === "owner";
   const fromPath = initialPage ? null : settingsFromPath(me);
   const [area, setArea] = useState<SettingsArea>(fromPath?.area || (initialPage && settingsPages.admin.includes(initialPage) ? "admin" : owner ? "general" : "account"));
-  const [page, setPage] = useState<SettingsPage>(fromPath?.page || initialPage || (owner ? "numbers" : "profile"));
+  const [page, setPage] = useState<SettingsPage>((fromPath?.page || initialPage) === "incoming" ? "numbers" : fromPath?.page || initialPage || (owner ? "numbers" : "profile"));
   useEffect(() => {
     const path = `/settings/${area}/${page}`;
     if (window.location.pathname === path) return;
@@ -7264,7 +7270,7 @@ function Settings({
     general: [
       { title: "Getting started", items: [{ id: "setup", label: "Setup", icon: BadgeCheck }, { id: "roadmap", label: "Roadmap", icon: Workflow }] },
       { title: "Costs", items: [{ id: "costs", label: "Features & costs", icon: ChartColumn }] },
-      { title: "Calling", items: [{ id: "audio", label: "Audio", icon: Volume2 }, { id: "numbers", label: "Phone numbers", icon: Phone }, { id: "incoming", label: "Incoming calls and texts", icon: Phone }, { id: "transcription", label: "Live transcription", icon: ClipboardList }, { id: "sms", label: "Text messages", icon: MessageSquare }, { id: "voicemail", label: "Voicemail drops", icon: Voicemail }, { id: "booking", label: "Booking link", icon: CalendarPlus }] },
+      { title: "Calling", items: [{ id: "audio", label: "Audio", icon: Volume2 }, { id: "numbers", label: "Phone numbers", icon: Phone }, { id: "transcription", label: "Live transcription", icon: ClipboardList }, { id: "sms", label: "Text messages", icon: MessageSquare }, { id: "voicemail", label: "Voicemail drops", icon: Voicemail }, { id: "booking", label: "Booking link", icon: CalendarPlus }] },
       { title: "Integrations", items: [{ id: "ai", label: "AI", icon: Sparkles }, { id: "email", label: "Email", icon: Mail }] },
       { title: "Workspace", items: [{ id: "team", label: "Team", icon: Users }, { id: "fields", label: "Custom fields", icon: SlidersHorizontal }, { id: "logs", label: "Logs", icon: ClipboardList }] },
     ],
@@ -7297,7 +7303,7 @@ function Settings({
           ))}
         </aside>
         <div className="settings-content">
-        {page === "audio" ? <AudioSettings /> : page === "setup" ? <SetupChecklist state={fullState} onTour={onTour} local={localSetup} onLocal={onLocalSetup} onRunSetup={owner ? onRunSetup : undefined} /> : page === "incoming" ? <IncomingSettings state={fullState} onRefresh={onRefresh} onNotice={onNotice} incomingActive={incomingActive} onOpenCalls={onOpenCalls} localSetup={localSetup} /> : page === "roadmap" ? <Roadmap /> : page === "appearance" ? (
+        {page === "audio" ? <AudioSettings /> : page === "setup" ? <SetupChecklist state={fullState} onTour={onTour} local={localSetup} onLocal={onLocalSetup} onRunSetup={owner ? onRunSetup : undefined} /> : page === "incoming" ? <IncomingSettings listening={listening} onOpenCalls={onOpenCalls} localSetup={localSetup} /> : page === "roadmap" ? <Roadmap /> : page === "appearance" ? (
           <section className="settings-panel appearance-page">
             <span className="panel-kicker">Account</span>
             <div className="appearance-heading">
@@ -7479,6 +7485,7 @@ function Settings({
           </div>
         )}
       </article>
+      {owner && <article className="settings-card settings-card--wide"><IncomingSettings listening={listening} onOpenCalls={onOpenCalls} localSetup={localSetup} /></article>}
       <article className="settings-card settings-card--wide">
         <span className="panel-kicker">Production checklist</span>
         <div className="checklist">
@@ -7538,23 +7545,11 @@ const aiModels: Record<string, string> = { groq: "openai/gpt-oss-20b", openroute
 // ---- Settings → Features & costs ----
 type Features = { transcription: boolean; captions: boolean; saveTranscripts: boolean; ai: boolean; email: boolean; sms: boolean; incomingCalls: boolean };
 const featureDefaults: Features = { transcription: false, captions: true, saveTranscripts: true, ai: true, email: true, sms: true, incomingCalls: true };
-const featuresOf = (state: State) => ({ ...featureDefaults, ...(state.settings?.features || {}) });
-function IncomingSettings({ state, onRefresh, onNotice, incomingActive, onOpenCalls, localSetup }: { state: State; onRefresh: () => Promise<unknown>; onNotice: (message: string) => void; incomingActive: boolean; onOpenCalls: () => void; localSetup: boolean }) {
-  const [busy, setBusy] = useState(false);
-  const enabled = featuresOf(state).incomingCalls;
-  const change = async (next: boolean) => {
-    setBusy(true);
-    try {
-      await api("/api/settings/features", { method: "PATCH", body: JSON.stringify({ incomingCalls: next }) });
-      await onRefresh();
-      onNotice(next ? "Incoming calls are enabled. Review your routing, then start listening in Calls." : "Incoming calls are off.");
-    } catch (error) { onNotice(errorNotice(error, "Could not update incoming calls.")); }
-    finally { setBusy(false); }
-  };
+const featuresOf = (state: State) => ({ ...featureDefaults, ...(state.settings?.features || {}), incomingCalls: true });
+function IncomingSettings({ listening, onOpenCalls, localSetup }: { listening: "off" | "connecting" | "ready" | "error"; onOpenCalls: () => void; localSetup: boolean }) {
   return <section className="settings-panel"><span className="panel-kicker">Calling</span><h2>Incoming calls and texts</h2><p>Receive calls in this browser and texts in Unibox. See incoming and missed calls in Calls.</p>
-    <div className="incoming-preference"><div><b>Allow incoming calls</b><p>{localSetup ? "Keep this computer and its tunnel running." : "Keep your Open Dialer server and its public connection online."} Keep this browser open and listening to answer.</p></div><FeatureSwitch label="Allow incoming calls" checked={enabled} disabled={busy || incomingActive} onChange={(next) => void change(next)} /></div>
-    <IncomingSetup localSetup={localSetup} />{enabled && <button type="button" className="primary-button" onClick={onOpenCalls}>Go to Calls</button>}
-    <div className="incoming-preference"><div><b>Incoming text messages</b><p>Configure the message webhook above to receive SMS in Unibox. Email receiving is not connected yet.</p></div></div>
+    <div className="incoming-preference"><div><b>Browser calling: {listening === "ready" ? "Listening" : listening === "connecting" ? "Connecting…" : listening === "error" ? "Not listening — connection failed" : "Not listening"}</b><p>Keep this browser open and listening to answer calls. {localSetup ? "This computer and its tunnel must stay online." : "The server and its public connection must stay online."}</p></div><button type="button" className="quiet-button" onClick={onOpenCalls}>Go to Calls</button></div>
+    <IncomingSetup localSetup={localSetup} />
   </section>;
 }
 // Twilio bills each call leg by the started minute.
@@ -7587,7 +7582,7 @@ function FeaturePreference({ label, description, setting, enabled, onRefresh, on
 
 function FeatureSettings({ page, state, onRefresh, onNotice }: { page: "transcription" | "sms"; state: State; onRefresh: () => Promise<unknown>; onNotice: (message: string) => void }) {
   const on = featuresOf(state);
-  if (page === "sms") return <section className="settings-panel"><span className="panel-kicker">Calling</span><h2>Text messages</h2><p>Control whether automations can send texts from your Twilio number. Incoming texts and manual messages are managed separately.</p><FeaturePreference label="Text messages in automations" description="When off, text steps in automations are skipped." setting="sms" enabled={on.sms} onRefresh={onRefresh} onNotice={onNotice} /><p>US texting may require 10DLC registration in Twilio. Configure incoming texts under Incoming calls and texts.</p></section>;
+  if (page === "sms") return <section className="settings-panel"><span className="panel-kicker">Calling</span><h2>Text messages</h2><p>Control whether automations can send texts from your Twilio number. Incoming texts and manual messages are managed separately.</p><FeaturePreference label="Text messages in automations" description="When off, text steps in automations are skipped." setting="sms" enabled={on.sms} onRefresh={onRefresh} onNotice={onNotice} /><p>US texting may require 10DLC registration in Twilio. Check incoming texts under Phone numbers.</p></section>;
   return <section className="settings-panel"><span className="panel-kicker">Calling</span><h2>Live transcription</h2><p>Twilio transcribes both sides of calls made in this app. Transcription is billed per minute by Twilio and can be stopped during a call.</p>
     <FeaturePreference label="Live transcription" description="Enable transcription for calls, including transcript-based automations." setting="transcription" enabled={on.transcription} onRefresh={onRefresh} onNotice={onNotice} />
     {on.transcription && <><FeaturePreference label="Show live captions" description="Show the transcript during calls." setting="captions" enabled={on.captions} onRefresh={onRefresh} onNotice={onNotice} /><FeaturePreference label="Save transcripts in call history" description="When off, transcripts are used for automations and then deleted." setting="saveTranscripts" enabled={on.saveTranscripts} onRefresh={onRefresh} onNotice={onNotice} /></>}

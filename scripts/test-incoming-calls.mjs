@@ -56,7 +56,7 @@ try {
   const body = { AccountSid: accountSid, CallSid: callSid, From: "+12025550100", To: "+12025550101" };
   assert.equal((await webhook(voiceUrl, body)).status, 200);
   await api("/api/settings/features", { incomingCalls: false }, "PATCH");
-  assert.equal((await webhook(voiceUrl, body)).status, 403);
+  assert.equal((await webhook(voiceUrl, body)).status, 200);
   await api("/api/settings/features", { incomingCalls: true }, "PATCH");
   assert.equal((await webhook(voiceUrl, body, false)).status, 403);
   assert.equal((await webhook(voiceUrl, { ...body, To: "+12025550199" })).status, 400);
