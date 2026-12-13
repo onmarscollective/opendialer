@@ -20,7 +20,9 @@ const sync = runInNewContext(`(${code.trim()})`, {
     current = { ...current, voice_url: params.VoiceUrl, sms_url: params.SmsUrl, voice_method: params.VoiceMethod, sms_method: params.SmsMethod };
     return { ...current };
   },
-  writeState: async () => { writes++; },
+  routingTimeoutMs: 10_000,
+  routingIdentity: (connection) => JSON.stringify(connection && { accountSid: connection.accountSid, selectedNumberSid: connection.selectedNumberSid, tokenCiphertext: connection.tokenCiphertext, iv: connection.iv, tag: connection.tag, incomingRouting: connection.incomingRouting }),
+  updateState: async (change) => { const result = change(state); if (result !== false) writes++; return result; },
 });
 
 await sync({}, state, true);
@@ -40,3 +42,16 @@ current.voice_application_sid = `AP${"3".repeat(32)}`;
 await assert.rejects(sync({}, state, true), /application or SIP trunk/);
 assert.equal(updates, 2);
 console.log("Incoming routing: connection, refresh and external routing protection passed.");
+
+// Both request paths abort when Twilio stalls; a timeout while consuming a GET body must propagate too.
+const requestCode = source.slice(source.indexOf("async function twilioRequest("), source.indexOf("function maskNumber("));
+const timed = runInNewContext(`(() => { ${requestCode}; return { twilioGet, twilioRequest }; })()`, {
+  AbortSignal, URLSearchParams,
+  twilioAuthHeader: () => "test",
+  fetch: async (_url, options) => ({ ok: true, json: () => new Promise((_resolve, reject) => options.signal.addEventListener("abort", () => reject(options.signal.reason))) }),
+});
+const keepAlive = setInterval(() => {}, 1000);
+try {
+  await assert.rejects(timed.twilioGet({}, "https://example.test", 25), /timeout/i);
+  await assert.rejects(timed.twilioRequest({ accountSid: "test" }, "/test", {}, 25), /timeout/i);
+} finally { clearInterval(keepAlive); }
