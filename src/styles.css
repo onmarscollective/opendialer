@@ -2064,7 +2064,7 @@ input:focus-visible {
 }
 .prospect-identity {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   gap: 8px;
 }
 .prospect-identity > i {
