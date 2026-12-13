@@ -10,10 +10,9 @@ Thanks for helping. Bug reports, ideas and pull requests are all welcome.
 
 ## Releasing (maintainer)
 
-1. Set the new version in `package.json` and `installer/OpenDialer.iss` (`AppVersion`), and in the README's release
-   badge (`&v=…`, so the badge refreshes right away instead of after its cache expires).
-2. Commit, push `main`, then push a tag like `v0.1.3`. GitHub builds `OpenDialerSetup.exe` and attaches it to the
-   release.
+Each pull request must update the application version in both `package.json` and the root package entries in `package-lock.json`. Increase the patch version for a small fix, and increase the minor version (resetting patch to zero) for a significant feature or substantial fix. Record user-facing changes in `CHANGELOG.md`. Coordinate concurrent pull requests against the latest version on `main` before merging.
+
+Merge changes through a pull request, never a direct commit to `main`. A version bump does not by itself publish a release. When publishing a release, tag the merged commit with the matching version (for example `v2.3.0`); GitHub builds `OpenDialerSetup.exe` for the release. Update the README release badge when the release is published.
 
 ## Contributor agreement
 
