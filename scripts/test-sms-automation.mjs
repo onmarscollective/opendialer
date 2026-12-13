@@ -10,6 +10,7 @@ import { spawn } from "node:child_process";
 const root = resolve(import.meta.dirname, "..");
 const dir = mkdtempSync(join(tmpdir(), "open-dialer-sms-automation-"));
 copyFileSync(join(root, "server.mjs"), join(dir, "server.mjs"));
+copyFileSync(join(root, "file-storage.mjs"), join(dir, "file-storage.mjs"));
 symlinkSync(join(root, "node_modules"), join(dir, "node_modules"), process.platform === "win32" ? "junction" : "dir");
 mkdirSync(join(dir, "data"));
 writeFileSync(join(dir, "mock.mjs"), `let count = 0; const original = globalThis.fetch; globalThis.fetch = async (url, options) => { if (!String(url).includes('api.twilio.com')) return original(url, options); return Response.json({sid: 'SM' + String(++count).padStart(32, '0')}); };`);
