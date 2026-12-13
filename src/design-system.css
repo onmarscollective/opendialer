@@ -2567,3 +2567,43 @@ textarea.composer__body:focus-visible { outline: none; box-shadow: inset 0 -1px 
   .in-call-bar__actions > button, .in-call-bar__audio { flex: 0 0 auto; }
   .in-call-bar__popover { position: fixed; right: var(--space-3); bottom: calc(100% + var(--space-2)); }
 }
+
+/* Semantic status colors are independent of the selected theme accent. */
+:root {
+  --signal-good: #16835a;
+  --signal-warning: #956000;
+  --signal-error: #b72c2c;
+  --signal-neutral: #687481;
+}
+html[data-theme="dark"] {
+  --signal-good: #60d49b;
+  --signal-warning: #f2c35d;
+  --signal-error: #ff9b93;
+  --signal-neutral: #a3aaa6;
+}
+.status-signal { display: inline-flex; align-items: center; gap: 7px; font-size: var(--font-size-meta); font-weight: 600; color: var(--signal-neutral); }
+.status-signal i { display: inline-block; width: 8px; height: 8px; flex: 0 0 8px; border-radius: 50%; background: currentColor; }
+.status-signal--good { color: var(--signal-good); }
+.status-signal--warning { color: var(--signal-warning); }
+.status-signal--error { color: var(--signal-error); }
+.status-signal--neutral { color: var(--signal-neutral); }
+.service-status__list { margin: var(--space-4) 0; }
+.service-status__row { padding: 14px 0; border-top: 1px solid var(--color-border); }
+.service-status__row > div:first-child { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
+.service-status__bar { height: 5px; margin-top: 10px; border-radius: 4px; background: var(--signal-neutral); }
+.service-status__bar--good { background: var(--signal-good); }
+.service-status__bar--warning { background: var(--signal-warning); }
+.service-status__bar--error { background: var(--signal-error); }
+.service-status > small { color: var(--color-text-muted); }
+.incoming-setup__statuses { display: grid; gap: 10px; margin: 16px 0; }
+.incoming-setup__statuses > div { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.unibox__delivery.is-delivered { color: var(--signal-good); }
+.unibox__delivery.is-pending { color: var(--signal-warning); }
+.unibox__delivery.is-failed { color: var(--signal-error); }
+.status--good { color: var(--signal-good); border-color: color-mix(in srgb, var(--signal-good) 40%, transparent); background: color-mix(in srgb, var(--signal-good) 10%, transparent); }
+.status--alert { color: var(--signal-error); border-color: color-mix(in srgb, var(--signal-error) 40%, transparent); background: color-mix(in srgb, var(--signal-error) 8%, transparent); }
+.incoming-status > div span.status-signal { color: inherit; }
+.incoming-status > div span.status-signal--good { color: var(--signal-good); }
+.incoming-status > div span.status-signal--warning { color: var(--signal-warning); }
+.incoming-status > div span.status-signal--error { color: var(--signal-error); }
+.incoming-status > div span.status-signal--neutral { color: var(--signal-neutral); }

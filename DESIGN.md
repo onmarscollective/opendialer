@@ -182,3 +182,7 @@ Don't:
 - Add gradients, green accents, white-on-white controls, or decorative glow.
 - Use raw hex values or one-off pixel values in a new screen when a system token exists.
 - Change persisted keys, database table names, or environment variable names merely to change visible branding.
+
+## Status indicators
+
+Use consistent semantic green for confirmed connected or completed states, amber for pending or unverified states, red for known failures or routing problems, and neutral for unavailable or intentionally inactive features. Pair color with a clear label. Configuration and account links must not be presented as proof of end-to-end delivery, and uptime history must come from recorded monitoring data.
