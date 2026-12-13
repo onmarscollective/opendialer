@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.3.0
+
+- Reduce workspace refresh transfers by sending changes after the initial load.
+- Protect unreadable local workspace files from being replaced with empty data.
+- Keep Twilio routing checks from blocking unrelated workspace saves.
+
 ## 1.1.0
 
 - Roles: the company role "Owner" is now **Manager**. The install has one **Owner** (the person who set it up), plus optional **Sudo admins** and **Admins**. Existing admins and owners are moved over automatically; nobody loses access.
