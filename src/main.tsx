@@ -307,6 +307,16 @@ class ApiError extends Error {
   }
 }
 
+class NetworkError extends Error {
+  readonly details: string;
+  constructor(path: string, method: string, elapsed: number, responseStatus?: number) {
+    const request = path === "/api/session" || path === "/api/state" ? path : "/api/…";
+    super(`Couldn't reach Open Dialer (${method} ${request}). Check your connection or try again if the server is restarting.`);
+    this.name = "NetworkError";
+    this.details = [`Time: ${new Date().toISOString()}`, `Request: ${method} ${request}`, `Elapsed: ${elapsed} ms`, `Browser network: ${navigator.onLine ? "online" : "offline"}`, responseStatus === undefined ? "Result: No HTTP response was available to the browser." : `Result: HTTP ${responseStatus}; the response could not be fully read.`, "Possible causes include a network interruption, server restart, proxy or TLS issue. The browser does not reveal the exact cause."].join("\n");
+  }
+}
+
 // The sidebar, in groups. Top: your day across everything. "campaign": the pages the campaign picker filters, with
 // the picker as the group's header. Advanced: automations and voicemails, which work across campaigns. The menu scrolls on
 // its own so your profile, pinned at the bottom, is never pushed off; Settings and Logs live in Settings; the theme switch sits above your profile.
@@ -328,18 +338,32 @@ const nav = [
 ] as const;
 
 async function api<T>(path: string, options?: RequestInit): Promise<T> {
-  const response = await fetch(path, {
+  const started = Date.now();
+  let response: Response;
+  try { response = await fetch(path, {
     cache: "no-store",
     ...options,
     headers: {
       "content-type": "application/json",
       ...(options?.headers || {}),
     },
-  });
+  }); } catch (error) {
+    if (error instanceof Error && error.name === "AbortError") throw error;
+    const failure = new NetworkError(path, options?.method || "GET", Date.now() - started);
+    console.error(`[Open Dialer] ${failure.message}\n${failure.details}`);
+    throw failure;
+  }
   if (response.status !== 204 && !response.headers.get("content-type")?.includes("application/json")) {
     throw new Error("Open Dialer returned an unexpected response. Restart the app after updating and try again.");
   }
-  const body = response.status === 204 ? {} : await response.json();
+  let body;
+  try { body = response.status === 204 ? {} : await response.json(); }
+  catch (error) {
+    if (!(error instanceof TypeError)) throw error;
+    const failure = new NetworkError(path, options?.method || "GET", Date.now() - started, response.status);
+    console.error(`[Open Dialer] ${failure.message}\n${failure.details}`);
+    throw failure;
+  }
   if (!response.ok) {
     const message = body.error || "Something went wrong.";
     console.error(`[Open Dialer] ${options?.method || "GET"} ${path} failed (${response.status}): ${message}`);
@@ -1135,6 +1159,8 @@ function App() {
   const [needsLogin, setNeedsLogin] = useState(false);
   const [welcomeToken, setWelcomeToken] = useState(welcomeFromHash);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [loadDetails, setLoadDetails] = useState<string | null>(null);
+  const [detailsCopied, setDetailsCopied] = useState(false);
   const [appearance, setAppearance] = useState<Appearance>(() => { const saved = localStorage.getItem("open-dialer-theme"); return saved === "dark" || saved === "cubes" || saved === "matrix" || saved === "hacker" ? saved : "light"; });
   const [glass, setGlass] = useState(() => { try { return localStorage.getItem("open-dialer-glass") === "on"; } catch { return false; } });
   const [wallpaper, setWallpaper] = useState(() => { try { return localStorage.getItem("open-dialer-wallpaper") || ""; } catch { return ""; } });
@@ -1237,10 +1263,12 @@ function App() {
       }
       setState(next);
       setLoadError(null);
+      setLoadDetails(null);
       setSelectedId((current) => current || next.leads[0]?.id || null);
       return next;
     } catch (error) {
       setNotice(errorNotice(error, "Could not load the workspace."));
+      setLoadDetails(error instanceof NetworkError ? error.details : null);
       setLoadError(
         error instanceof Error
           ? error.message
@@ -1248,7 +1276,7 @@ function App() {
       );
     }
   };
-  useEffect(() => {
+  const checkSession = () => {
     void api<Session>("/api/session")
       .then((session) => {
         if (!session.authenticated) {
@@ -1257,14 +1285,16 @@ function App() {
         }
         void refresh();
       })
-      .catch((error) =>
+      .catch((error) => {
+        setLoadDetails(error instanceof NetworkError ? error.details : null);
         setLoadError(
           error instanceof Error
             ? error.message
             : "Could not check the session.",
-        ),
-      );
-  }, []);
+        );
+      });
+  };
+  useEffect(() => { checkSession(); }, []);
   useEffect(() => {
     document.documentElement.dataset.theme = appearance === "dark" || appearance === "matrix" || appearance === "hacker" ? "dark" : "light";
     document.documentElement.dataset.appearance = appearance === "hacker" ? "matrix" : appearance;
@@ -1666,9 +1696,10 @@ function App() {
       <main className="loading loading--error">
         <CircleAlert size={28} />
         <span>{loadError}</span>
-        <button className="primary-button" onClick={() => void refresh()}>
+        <button className="primary-button" onClick={() => { setDetailsCopied(false); checkSession(); }}>
           Try again
         </button>
+        {loadDetails && <details className="connection-diagnostics"><summary>Connection details</summary><pre>{loadDetails}</pre><button type="button" className="quiet-button" onClick={() => void navigator.clipboard.writeText(loadDetails).then(() => setDetailsCopied(true)).catch(() => setDetailsCopied(false))}>{detailsCopied ? "Copied" : "Copy details"}</button></details>}
       </main>
     );
   if (!state)
