@@ -897,19 +897,22 @@ function voiceTokenWorkspace(token, leadId) {
 function twilioAuthHeader(connection) {
   return `Basic ${Buffer.from(`${connection.accountSid}:${unseal(connection)}`).toString("base64")}`;
 }
-async function twilioRequest(connection, path, params) {
+async function twilioRequest(connection, path, params, timeoutMs = 0) {
+  const signal = timeoutMs ? AbortSignal.timeout(timeoutMs) : undefined;
   const response = await fetch(`https://api.twilio.com/2010-04-01/Accounts/${connection.accountSid}${path}`, {
     method: "POST",
     headers: { authorization: twilioAuthHeader(connection), "content-type": "application/x-www-form-urlencoded" },
     body: new URLSearchParams(params),
+    ...(signal ? { signal } : {}),
   });
-  const body = await response.json().catch(() => ({}));
+  const body = await response.json().catch((error) => { if (signal?.aborted) throw error; return {}; });
   if (!response.ok) throw new Error(`Twilio: ${body.message || `request failed (${response.status})`}`);
   return body;
 }
 async function twilioGet(connection, url, timeoutMs = 0) {
-  const response = await fetch(url, { headers: { authorization: twilioAuthHeader(connection) }, ...(timeoutMs ? { signal: AbortSignal.timeout(timeoutMs) } : {}) });
-  const body = await response.json().catch(() => ({}));
+  const signal = timeoutMs ? AbortSignal.timeout(timeoutMs) : undefined;
+  const response = await fetch(url, { headers: { authorization: twilioAuthHeader(connection) }, ...(signal ? { signal } : {}) });
+  const body = await response.json().catch((error) => { if (signal?.aborted) throw error; return {}; });
   if (!response.ok) throw new Error(body.message || `request failed (${response.status})`);
   return body;
 }
@@ -966,6 +969,20 @@ function updateSmsStatus(message, status, errorCode) {
   return true;
 }
 const incomingRoutingErrors = new Map();
+// Routing and public URL changes share a queue, separate from the state queue.
+// This prevents an old URL from being applied after an administrator changes it.
+let routingQueue = Promise.resolve();
+function withRoutingLock(fn) {
+  const run = routingQueue.then(fn);
+  routingQueue = run.catch(() => {});
+  return run;
+}
+function routingIdentity(connection) {
+  if (!connection) return null;
+  const { accountSid, selectedNumberSid, tokenCiphertext, iv, tag, incomingRouting } = connection;
+  return JSON.stringify({ accountSid, selectedNumberSid, tokenCiphertext, iv, tag, incomingRouting });
+}
+const routingTimeoutMs = 10_000;
 async function syncIncomingRouting(req, state, force = false) {
   const connection = state.connection;
   const saved = connection?.incomingRouting;
@@ -974,18 +991,23 @@ async function syncIncomingRouting(req, state, force = false) {
   if (voice.protocol !== "https:" || /^(localhost|127\.0\.0\.1|\[::1\])$/i.test(voice.hostname)) throw new Error("A public HTTPS address is required to connect incoming calls.");
   const sms = incomingUrl(req, currentWorkspace(), "incoming-sms").toString();
   const path = `/IncomingPhoneNumbers/${connection.selectedNumberSid}.json`;
-  const current = await twilioGet(connection, `https://api.twilio.com/2010-04-01/Accounts/${connection.accountSid}${path}`);
+  const current = await twilioGet(connection, `https://api.twilio.com/2010-04-01/Accounts/${connection.accountSid}${path}`, routingTimeoutMs);
   if (current.trunk_sid || current.voice_application_sid || current.sms_application_sid) throw new Error("This number uses a Twilio application or SIP trunk. Review that routing in Twilio before connecting it to Open Dialer.");
   if (!force && (current.voice_url !== saved.voiceUrl || current.sms_url !== saved.smsUrl || current.voice_application_sid || current.sms_application_sid || current.voice_method !== "POST" || current.sms_method !== "POST")) {
     throw new Error("Twilio routing was changed outside Open Dialer. Review it and reconnect if you want Open Dialer to manage it.");
   }
   if (current.voice_url !== voice.toString() || current.sms_url !== sms || current.voice_application_sid || current.sms_application_sid || current.voice_method !== "POST" || current.sms_method !== "POST") {
-    const updated = await twilioRequest(connection, path, { VoiceUrl: voice.toString(), VoiceMethod: "POST", SmsUrl: sms, SmsMethod: "POST" });
+    const updated = await twilioRequest(connection, path, { VoiceUrl: voice.toString(), VoiceMethod: "POST", SmsUrl: sms, SmsMethod: "POST" }, routingTimeoutMs);
     if (updated.voice_url !== voice.toString() || updated.sms_url !== sms || updated.voice_method !== "POST" || updated.sms_method !== "POST" || updated.trunk_sid || updated.voice_application_sid || updated.sms_application_sid) throw new Error("Twilio did not apply both incoming addresses. Check the number's routing in Twilio and try again.");
   }
   if (force || saved.voiceUrl !== voice.toString() || saved.smsUrl !== sms) {
-    connection.incomingRouting = { numberSid: connection.selectedNumberSid, voiceUrl: voice.toString(), smsUrl: sms };
-    await writeState(state);
+    const savedConnection = routingIdentity(connection);
+    const stored = await updateState((fresh) => {
+      if (routingIdentity(fresh.connection) !== savedConnection) return false;
+      fresh.connection.incomingRouting = { numberSid: connection.selectedNumberSid, voiceUrl: voice.toString(), smsUrl: sms };
+      return true;
+    });
+    if (!stored) throw new Error("The Twilio connection changed during routing setup. Please reconnect incoming routing.");
   }
   incomingRoutingErrors.delete(currentWorkspace());
 }
@@ -995,8 +1017,8 @@ async function refreshIncomingRouting() {
   if (!origin) return;
   const accounts = await readAccounts();
   for (const { id: ws } of accounts.workspaces) {
-    await requestContext.run({ ws }, () => exclusive(async () => {
-      const state = await readState();
+    await requestContext.run({ ws }, () => withRoutingLock(async () => {
+      const state = await exclusive(() => readState());
       if (!state.connection?.incomingRouting) return;
       try { await syncIncomingRouting({ headers: {} }, state); }
       catch (error) { incomingRoutingErrors.set(ws, error.message); console.error(`[open-dialer] Incoming routing (${ws}): ${error.message}`); }
@@ -1615,8 +1637,12 @@ createServer(async (req, res) => {
     }
     // Every request that changes something waits its turn, so two users can't overwrite each other.
     // AI requests wait seconds on the provider, so they save through updateState instead of holding everyone's turn.
-    const changes = url.pathname.startsWith("/api/") && req.method !== "GET" && !url.pathname.startsWith("/api/twilio/voice/") && !url.pathname.startsWith("/api/ai/") && url.pathname !== "/api/messages/refresh-sms-status";
-    await requestContext.run(store, () => (changes ? exclusive(() => route(req, res, url)) : route(req, res, url)));
+    const routingSetup = url.pathname === "/api/twilio/incoming-setup" && req.method === "POST";
+    const connectionChange = url.pathname === "/api/twilio/connection" && ["POST", "DELETE"].includes(req.method);
+    const changes = url.pathname.startsWith("/api/") && req.method !== "GET" && !url.pathname.startsWith("/api/twilio/voice/") && !url.pathname.startsWith("/api/ai/") && url.pathname !== "/api/messages/refresh-sms-status" && !routingSetup;
+    const urlChange = url.pathname === "/api/admin/server/url" && req.method === "PUT";
+    const handle = () => changes ? exclusive(() => route(req, res, url)) : route(req, res, url);
+    await requestContext.run(store, () => store.ws && (routingSetup || connectionChange || urlChange) ? withRoutingLock(handle) : handle());
   } catch (error) {
     const message = error instanceof Error ? error.message : "Unexpected server error.";
     json(res, 400, {
@@ -3267,7 +3293,7 @@ async function route(req, res, url) {
       let voiceStatus = "unknown", smsStatus = "unknown", routingError = "";
       try {
         const connection = state.connection;
-        const current = await twilioGet(connection, `https://api.twilio.com/2010-04-01/Accounts/${connection.accountSid}/IncomingPhoneNumbers/${connection.selectedNumberSid}.json`);
+        const current = await twilioGet(connection, `https://api.twilio.com/2010-04-01/Accounts/${connection.accountSid}/IncomingPhoneNumbers/${connection.selectedNumberSid}.json`, routingTimeoutMs);
         voiceStatus = current.voice_url === voiceUrl.toString() && current.voice_method === "POST" && !current.voice_application_sid && !current.trunk_sid ? "connected" : "needs_attention";
         smsStatus = current.sms_url === smsUrl && current.sms_method === "POST" && !current.sms_application_sid ? "connected" : "needs_attention";
       } catch {
