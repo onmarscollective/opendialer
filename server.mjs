@@ -15,6 +15,7 @@ import {
   renameSync,
   rmSync,
 } from "node:fs";
+import { setTimeout as delay } from "node:timers/promises";
 import { createServer } from "node:http";
 import { extname, join, normalize } from "node:path";
 import pg from "pg";
@@ -27,6 +28,11 @@ const storePath = join(storeDir, "open-dialer.json");
 const distDir = join(root, "dist");
 const databaseUrl = process.env.DATABASE_URL?.trim();
 const database = databaseUrl ? new pg.Pool({ connectionString: databaseUrl }) : null;
+let DatabaseSync;
+if (!database) {
+  try { ({ DatabaseSync } = await import("node:sqlite")); }
+  catch { throw new Error("File storage requires Node.js 22.13 or newer (or the --experimental-sqlite flag on Node.js 22.12). Upgrade Node.js or configure PostgreSQL."); }
+}
 let databaseReady;
 const loginAttempts = new Map();
 const gmailAuthorizations = new Map();
@@ -123,22 +129,35 @@ const defaultState = {
 async function databaseClient() {
   if (!database) return null;
   if (!databaseReady) {
-    databaseReady = database
+    databaseReady = (async () => {
+      const client = await database.connect();
+      try {
+        await client.query("BEGIN");
+        await client.query("SELECT pg_advisory_xact_lock(1768846177, 1937006964)");
       // One-time migration from the previous product name. Safe to delete after the first deploy.
-      .query(`
+      await client.query(`
         DO $$ BEGIN
           IF to_regclass('callboard_state') IS NOT NULL AND to_regclass('open_dialer_state') IS NULL THEN
             ALTER TABLE callboard_state RENAME TO open_dialer_state;
           END IF;
         END $$;
       `)
-      .then(() => database.query(`
+      await client.query(`
         CREATE TABLE IF NOT EXISTS open_dialer_state (
           id TEXT PRIMARY KEY,
           payload JSONB NOT NULL,
           updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
         )
-      `))
+      `);
+      await client.query("CREATE SEQUENCE IF NOT EXISTS open_dialer_fence_seq AS BIGINT");
+      await client.query("CREATE TABLE IF NOT EXISTS open_dialer_fence (id BOOLEAN PRIMARY KEY DEFAULT TRUE CHECK (id), epoch BIGINT NOT NULL)");
+      await client.query("INSERT INTO open_dialer_fence (id, epoch) VALUES (TRUE, 0) ON CONFLICT DO NOTHING");
+      await client.query("COMMIT");
+      } catch (error) {
+        try { await client.query("ROLLBACK"); } catch { /* connection already lost */ }
+        throw error;
+      } finally { client.release(); }
+    })()
       .catch((error) => {
         databaseReady = undefined;
         throw error;
@@ -223,36 +242,23 @@ function currentWorkspace() {
 function workspaceFile(ws) {
   return ws === legacyWorkspace ? storePath : join(storeDir, `${ws}.json`);
 }
-// Database rows kept in memory: id → { at: updated_at in ms, payload }. A read first asks only when the row last
-// changed (one quick round trip); the whole row (a workspace is ~0.5 MB, about a second over a far link) is fetched
-// only when it changed, e.g. after another server or a script wrote it. Every read hands out its own copy.
-const rowCache = new Map();
+// Read the authoritative row: timestamps are not guaranteed to be unique across writes.
 async function readRow(client, id) {
-  const head = await client.query("SELECT updated_at FROM open_dialer_state WHERE id = $1", [id]);
-  if (!head.rows[0]) {
-    rowCache.delete(id);
-    return null;
-  }
-  const hit = rowCache.get(id);
-  if (hit && hit.at === new Date(head.rows[0].updated_at).getTime()) return structuredClone(hit.payload);
-  const query = () => client.query("SELECT payload, updated_at FROM open_dialer_state WHERE id = $1", [id]);
-  // A garbled read over the network surfaces as a JSON parse error; retry once before failing.
+  const query = () => client.query("SELECT payload FROM open_dialer_state WHERE id = $1", [id]);
   const result = await query().catch((error) => {
     if (!(error instanceof SyntaxError)) throw error;
-    console.error(`[open-dialer] read of ${id} came back garbled, retrying: ${error.message}`);
     return query();
   });
-  const row = result.rows[0];
-  if (!row) return null;
-  rowCache.set(id, { at: new Date(row.updated_at).getTime(), payload: row.payload });
-  return structuredClone(row.payload);
+  return result.rows[0] ? structuredClone(result.rows[0].payload) : null;
 }
 async function writeRow(client, id, payload) {
+  const epoch = requestContext.getStore()?.epoch;
+  if (!epoch) throw new Error("A state write requires exclusive ownership.");
   const result = await client.query(
-    "INSERT INTO open_dialer_state (id, payload, updated_at) VALUES ($1, $2::jsonb, NOW()) ON CONFLICT (id) DO UPDATE SET payload = EXCLUDED.payload, updated_at = NOW() RETURNING updated_at",
-    [id, JSON.stringify(payload)],
+    "WITH owner AS (SELECT epoch FROM open_dialer_fence WHERE id = TRUE AND epoch = $3 FOR SHARE) INSERT INTO open_dialer_state (id, payload, updated_at) SELECT $1, $2::jsonb, NOW() FROM owner WHERE TRUE ON CONFLICT (id) DO UPDATE SET payload = EXCLUDED.payload, updated_at = NOW() RETURNING updated_at::text AS version",
+    [id, JSON.stringify(payload), epoch],
   );
-  rowCache.set(id, { at: new Date(result.rows[0].updated_at).getTime(), payload: structuredClone(payload) });
+  if (!result.rowCount) throw new Error("State ownership was lost; the write was rejected.");
 }
 async function readState() {
   const ws = currentWorkspace();
@@ -263,8 +269,12 @@ async function readState() {
     if (ws !== legacyWorkspace) return normalizeState({ leads: [], activity: [] });
     const legacyState = readFileState();
     if (legacyState) {
-      await writeState(legacyState);
-      return legacyState;
+      return exclusive(async () => {
+        const existing = await readRow(client, ws);
+        if (existing) return normalizeState(existing);
+        await writeState(legacyState);
+        return legacyState;
+      });
     }
     return structuredClone(defaultState);
   }
@@ -287,8 +297,7 @@ async function writeBlob(id, payload) {
   const client = await databaseClient();
   if (client) {
     if (payload === null) {
-      await client.query("DELETE FROM open_dialer_state WHERE id = $1", [id]);
-      rowCache.delete(id);
+      await guardedDelete(client, "id = $1", [id]);
     } else await writeRow(client, id, payload);
     return;
   }
@@ -296,14 +305,79 @@ async function writeBlob(id, payload) {
   mkdirSync(join(storeDir, "files"), { recursive: true });
   writeJsonFile(blobPath(id), payload);
 }
+async function guardedDelete(client, condition, params) {
+  const epoch = requestContext.getStore()?.epoch;
+  if (!epoch) throw new Error("A state write requires exclusive ownership.");
+  const result = await client.query(`WITH owner AS (SELECT epoch FROM open_dialer_fence WHERE id = TRUE AND epoch = $${params.length + 1} FOR SHARE), removed AS (DELETE FROM open_dialer_state WHERE ${condition} AND EXISTS (SELECT 1 FROM owner)) SELECT count(*) FROM owner`, [...params, epoch]);
+  if (result.rows[0].count !== "1") throw new Error("State ownership was lost; the write was rejected.");
+}
 let stateQueue = Promise.resolve();
+let fileLockDatabase;
+async function withJobLock(ws, id, fn) {
+  if (database) {
+    await databaseClient();
+    const client = await database.connect();
+    let connectionLost = false;
+    const onError = () => { connectionLost = true; };
+    client.on("error", onError);
+    try {
+      await client.query("BEGIN");
+      const result = await client.query("SELECT pg_try_advisory_xact_lock(hashtext($1), hashtext($2)) AS acquired", [ws, id]);
+      if (!result.rows[0].acquired) return false;
+      const epoch = (await client.query("SELECT nextval('open_dialer_fence_seq') AS epoch")).rows[0].epoch;
+      return await fn(epoch);
+    } finally {
+      try { await client.query("ROLLBACK"); } catch { /* connection already lost */ }
+      client.removeListener("error", onError);
+      client.release(connectionLost);
+    }
+  }
+  mkdirSync(storeDir, { recursive: true });
+  // Bounded buckets avoid leaving a new SQLite file for every completed job. A hash
+  // collision only delays one job until the next tick.
+  const key = createHash("sha256").update(JSON.stringify([ws, id])).digest("hex").slice(0, 2);
+  const client = new DatabaseSync(join(storeDir, `.job-lock-${key}.sqlite`));
+  try {
+    try { client.exec("BEGIN IMMEDIATE"); }
+    catch (error) { if (error.errcode === 5) return false; throw error; }
+    try { return await fn(); } finally { client.exec("ROLLBACK"); }
+  } finally { client.close(); }
+}
 // Runs changes one at a time, so two users (or Twilio's call reports) can't overwrite each other's saves.
 // Every changing API request runs inside this; nested calls from the same request run straight through.
 // shortcut: in-process only; several server instances would need a database row lock.
 function exclusive(fn) {
   const store = requestContext.getStore();
   if (store?.locked) return fn();
-  const run = stateQueue.then(() => requestContext.run({ ...store, locked: true }, fn));
+  const run = stateQueue.then(async () => {
+    if (database) {
+      await databaseClient();
+      const lockClient = await database.connect();
+      let connectionLost = false;
+      const onError = () => { connectionLost = true; };
+      lockClient.on("error", onError);
+      try {
+        await lockClient.query("BEGIN");
+        await lockClient.query("SELECT pg_advisory_xact_lock(1768846177, 1937006964)");
+        const epoch = (await lockClient.query("SELECT nextval('open_dialer_fence_seq') AS epoch")).rows[0].epoch;
+        const acquired = await database.query("UPDATE open_dialer_fence SET epoch = $1 WHERE id = TRUE AND epoch < $1 RETURNING epoch", [epoch]);
+        if (!acquired.rowCount) throw new Error("State ownership was lost before starting.");
+        return await requestContext.run({ ...store, locked: true, epoch }, fn);
+      } finally {
+        try { await lockClient.query("ROLLBACK"); } catch { /* connection already lost */ }
+        lockClient.removeListener("error", onError);
+        lockClient.release(connectionLost);
+      }
+    }
+    mkdirSync(storeDir, { recursive: true });
+    fileLockDatabase ||= new DatabaseSync(join(storeDir, ".state-lock.sqlite"));
+    while (true) {
+      try { fileLockDatabase.exec("BEGIN IMMEDIATE"); break; }
+      catch (error) { if (error.errcode !== 5) throw error; await delay(100); }
+    }
+    try { return await requestContext.run({ ...store, locked: true }, fn); }
+    finally { fileLockDatabase.exec("ROLLBACK"); }
+  });
   stateQueue = run.catch(() => {});
   return run;
 }
@@ -368,9 +442,8 @@ async function deleteCompanyData(ws) {
     for (const id of ids) await writeBlob(scopedBlob(id), null);
     const client = await databaseClient();
     if (client) {
-      await client.query("DELETE FROM open_dialer_state WHERE id = $1", [ws]);
-      if (ws !== legacyWorkspace) await client.query("DELETE FROM open_dialer_state WHERE id LIKE $1", [`${ws}:%`]);
-      for (const id of rowCache.keys()) if (id === ws || id.startsWith(`${ws}:`)) rowCache.delete(id);
+      await guardedDelete(client, "id = $1", [ws]);
+      if (ws !== legacyWorkspace) await guardedDelete(client, "id LIKE $1", [`${ws}:%`]);
     } else rmSync(workspaceFile(ws), { force: true });
   });
 }
@@ -1268,7 +1341,7 @@ const waitMs = { minutes: 60_000, hours: 3_600_000, days: 86_400_000 };
 // state.scheduled, which the minute ticker picks up when it's due; other branches carry on meanwhile.
 // ctx: { outcome, sid (the transcribed call), keepDue (the caller already picked a follow-up time) }.
 // `from` is a list of node ids, or a step index from a job saved before the graph editor.
-async function runAutomation(item, leadId, ctx, from, jobId = "") {
+async function runAutomation(item, leadId, ctx, from, jobId = "", workerToken = "") {
   const state = await readState();
   const lead = state.leads.find((entry) => entry.id === leadId);
   if (!lead) return;
@@ -1302,7 +1375,7 @@ async function runAutomation(item, leadId, ctx, from, jobId = "") {
   // Commit a completed node, its effects, and the remaining graph together.
   const checkpoint = async () => updateState((fresh) => {
     const job = (fresh.scheduled || []).find((entry) => entry.id === jobId);
-    if (!job) throw new Error("Scheduled automation no longer exists.");
+    if (!job || job.workerToken !== workerToken) throw new Error("Scheduled automation ownership was lost.");
     const person = fresh.leads.find((entry) => entry.id === leadId);
     if (person) {
       if (Object.keys(details).length) person.details = { ...(person.details || {}), ...details };
@@ -1322,7 +1395,7 @@ async function runAutomation(item, leadId, ctx, from, jobId = "") {
     if (!jobId) return;
     await updateState((fresh) => {
       const job = (fresh.scheduled || []).find((entry) => entry.id === jobId);
-      if (!job) throw new Error("Scheduled automation no longer exists.");
+      if (!job || job.workerToken !== workerToken) throw new Error("Scheduled automation ownership was lost.");
       job.status = "uncertain";
       job.uncertain = { node: idForSend, channel, at: new Date().toISOString() };
       activity(fresh, "Automation delivery pending", `${item.name} · ${leadLabel(lead)} · ${channel}: if no sent confirmation follows, check the provider before taking further action; this job will not retry automatically`);
@@ -1501,18 +1574,29 @@ async function runDueJobs() {
         const due = (state.scheduled || []).filter((job) => job.status !== "uncertain" && job.runAt <= Date.now() && ((gmailSynced && state.gmail) || !(job.progress?.emailThread || job.ctx?.emailThread)));
         for (const job of due) {
           activeScheduledJobs.add(`${ws}:${job.id}`);
-          try {
+          try { await withJobLock(ws, job.id, async (jobEpoch) => {
+            const workerToken = randomBytes(16).toString("hex");
+            const claimed = await updateState((fresh) => {
+              const current = (fresh.scheduled || []).find((entry) => entry.id === job.id);
+              if (!current || current.status === "uncertain" || current.runAt > Date.now()) return false;
+              if (jobEpoch && current.workerEpoch && BigInt(current.workerEpoch) >= BigInt(jobEpoch)) return false;
+              current.workerToken = workerToken;
+              if (jobEpoch) current.workerEpoch = jobEpoch;
+              return structuredClone(current);
+            });
+            if (!claimed) return false;
             const latest = await readState();
-            const sentThreads = job.progress?.emailThreads || job.ctx?.emailThreads || (job.ctx?.emailThread ? [{ thread: job.ctx.emailThread, at: job.ctx.emailSentAt }] : []);
+            const currentJob = claimed;
+            const sentThreads = currentJob.progress?.emailThreads || currentJob.ctx?.emailThreads || (currentJob.ctx?.emailThread ? [{ thread: currentJob.ctx.emailThread, at: currentJob.ctx.emailSentAt }] : []);
             const replied = sentThreads.some((sent) => latest.messages?.some((message) => message.channel === "email" && message.threadId === sent.thread && message.direction !== "outgoing" && Date.parse(message.at) >= Date.parse(sent.at)));
             const item = (latest.automations || []).find((entry) => entry.id === job.automationId);
-            if (!replied && item?.on) await runAutomation(item, job.leadId, job.ctx || {}, job.next, job.id);
+            if (!replied && item?.on) await runAutomation(item, currentJob.leadId, currentJob.ctx || {}, currentJob.next, currentJob.id, workerToken);
             await updateState((fresh) => {
               const current = (fresh.scheduled || []).find((entry) => entry.id === job.id);
-              if (!current || current.status === "uncertain") return false;
+              if (!current || current.workerToken !== workerToken || current.status === "uncertain") return false;
               fresh.scheduled = fresh.scheduled.filter((entry) => entry.id !== job.id);
             });
-          } catch (error) { console.error(`[open-dialer] Waiting automation (${ws}, ${job.id}): ${error.message}`); }
+          }); } catch (error) { console.error(`[open-dialer] Waiting automation (${ws}, ${job.id}): ${error.message}`); }
           finally { activeScheduledJobs.delete(`${ws}:${job.id}`); }
         }
       }).catch((error) => console.error(`[open-dialer] Waiting automations (${ws}): ${error.message}`));
@@ -2596,7 +2680,7 @@ async function route(req, res, url) {
       if (!["discard", "continue"].includes(action)) return json(res, 400, { error: "Choose discard or continue." });
       const id = decodeURIComponent(resolveJob[1]);
       if (activeScheduledJobs.has(`${currentWorkspace()}:${id}`)) return json(res, 409, { error: "This automation is still running. Wait for it to finish before reviewing it." });
-      const result = await updateState((state) => {
+      const result = await withJobLock(currentWorkspace(), id, () => updateState((state) => {
         const job = (state.scheduled || []).find((entry) => entry.id === id);
         if (!job || job.status !== "uncertain" || !job.uncertain?.node) return false;
         const item = (state.automations || []).find((entry) => entry.id === job.automationId);
@@ -2612,12 +2696,14 @@ async function route(req, res, url) {
           progress.ran = [...new Set([...(progress.ran || []), job.uncertain.node])];
           progress.queue.push(...graph.edges.filter((edge) => edge.from === job.uncertain.node && edge.port === "out").map((edge) => edge.to));
           job.progress = progress;
+          // A disconnected former worker may still return from a provider request.
+          job.workerToken = randomBytes(16).toString("hex");
           job.status = "running";
           delete job.uncertain;
         } else state.scheduled = state.scheduled.filter((entry) => entry.id !== id);
         activity(state, "Automation delivery reviewed", `${item?.name || "Automation"} · ${action === "continue" ? "continued without resending the reviewed message" : "stopped after delivery review"}`);
         return true;
-      });
+      }));
       if (!result) return json(res, 409, { error: "This job is no longer awaiting review or its automation has changed." });
       return json(res, 200, { ok: true });
     }
