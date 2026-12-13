@@ -1622,9 +1622,11 @@ createServer(async (req, res) => {
     const changes = url.pathname.startsWith("/api/") && req.method !== "GET" && !url.pathname.startsWith("/api/twilio/voice/") && !url.pathname.startsWith("/api/ai/") && url.pathname !== "/api/messages/refresh-sms-status";
     await requestContext.run(store, () => (changes ? exclusive(() => route(req, res, url)) : route(req, res, url)));
   } catch (error) {
+    const message = error instanceof Error ? error.message : "Unexpected server error.";
     json(res, 400, {
-      error:
-        error instanceof Error ? error.message : "Unexpected server error.",
+      error: /no pg_hba\.conf entry/i.test(message)
+        ? "PostgreSQL refused the connection. Ask your server administrator to check that pg_hba.conf allows the app's network, database and user, and that the app's database connection uses TLS if the server requires it."
+        : message,
     });
   }
 }).listen(port, "0.0.0.0", () => console.log(`Open Dialer v2 listening on ${port}`));
