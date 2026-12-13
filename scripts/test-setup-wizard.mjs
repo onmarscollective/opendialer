@@ -11,6 +11,7 @@ import { spawn } from "node:child_process";
 const root = resolve(import.meta.dirname, "..");
 const dir = mkdtempSync(join(tmpdir(), "open-dialer-wizard-"));
 copyFileSync(join(root, "server.mjs"), join(dir, "server.mjs"));
+copyFileSync(join(root, "file-storage.mjs"), join(dir, "file-storage.mjs"));
 symlinkSync(join(root, "node_modules"), join(dir, "node_modules"), process.platform === "win32" ? "junction" : "dir");
 mkdirSync(join(dir, "data", "files"), { recursive: true });
 mkdirSync(join(dir, "dist"));

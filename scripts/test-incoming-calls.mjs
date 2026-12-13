@@ -9,6 +9,7 @@ import { spawn } from "node:child_process";
 const root = resolve(import.meta.dirname, "..");
 const dir = mkdtempSync(join(tmpdir(), "open-dialer-incoming-test-"));
 copyFileSync(join(root, "server.mjs"), join(dir, "server.mjs"));
+copyFileSync(join(root, "file-storage.mjs"), join(dir, "file-storage.mjs"));
 symlinkSync(join(root, "node_modules"), join(dir, "node_modules"), process.platform === "win32" ? "junction" : "dir");
 mkdirSync(join(dir, "data"));
 writeFileSync(join(dir, "mock-fetch.mjs"), `const original = globalThis.fetch; globalThis.fetch = (url, options) => String(url).startsWith('https://api.twilio.com/2010-04-01/Accounts/') && String(url).endsWith('.mp3') ? Promise.resolve(new Response('test-audio', { status: 200, headers: { 'content-type': 'audio/mpeg' } })) : original(url, options);`);

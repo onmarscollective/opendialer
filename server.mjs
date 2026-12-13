@@ -12,14 +12,13 @@ import {
   createReadStream,
   existsSync,
   mkdirSync,
-  readFileSync,
   renameSync,
   rmSync,
-  writeFileSync,
 } from "node:fs";
 import { createServer } from "node:http";
 import { extname, join, normalize } from "node:path";
 import pg from "pg";
+import { readJsonFile, writeJsonFile } from "./file-storage.mjs";
 
 const port = Number(process.env.PORT || 3000);
 const root = process.cwd();
@@ -212,12 +211,8 @@ function readFileState() {
   // One-time migration from the previous product name. Safe to delete after the first run.
   const legacyPath = join(storeDir, "callboard.json");
   if (!existsSync(storePath) && existsSync(legacyPath)) renameSync(legacyPath, storePath);
-  if (!existsSync(storePath)) return null;
-  try {
-    return normalizeState(JSON.parse(readFileSync(storePath, "utf8")));
-  } catch {
-    return null;
-  }
+  const stored = readJsonFile(storePath);
+  return stored === null ? null : normalizeState(stored);
 }
 
 function currentWorkspace() {
@@ -274,7 +269,8 @@ async function readState() {
     return structuredClone(defaultState);
   }
   if (ws !== legacyWorkspace) {
-    try { return normalizeState(JSON.parse(readFileSync(workspaceFile(ws), "utf8"))); } catch { return normalizeState({ leads: [], activity: [] }); }
+    const stored = readJsonFile(workspaceFile(ws));
+    return stored === null ? normalizeState({ leads: [], activity: [] }) : normalizeState(stored);
   }
   return readFileState() || normalizeState(structuredClone(defaultState));
 }
@@ -285,7 +281,7 @@ function blobPath(id) {
 async function readBlob(id) {
   const client = await databaseClient();
   if (client) return readRow(client, id);
-  return existsSync(blobPath(id)) ? JSON.parse(readFileSync(blobPath(id), "utf8")) : null;
+  return readJsonFile(blobPath(id));
 }
 async function writeBlob(id, payload) {
   const client = await databaseClient();
@@ -298,7 +294,7 @@ async function writeBlob(id, payload) {
   }
   if (payload === null) return rmSync(blobPath(id), { force: true });
   mkdirSync(join(storeDir, "files"), { recursive: true });
-  writeFileSync(blobPath(id), JSON.stringify(payload), { mode: 0o600 });
+  writeJsonFile(blobPath(id), payload);
 }
 let stateQueue = Promise.resolve();
 // Runs changes one at a time, so two users (or Twilio's call reports) can't overwrite each other's saves.
@@ -327,7 +323,7 @@ async function writeState(state) {
     return;
   }
   mkdirSync(storeDir, { recursive: true });
-  writeFileSync(workspaceFile(currentWorkspace()), JSON.stringify(state, null, 2), { mode: 0o600 });
+  writeJsonFile(workspaceFile(currentWorkspace()), state, 2);
 }
 // Users and companies, kept in one record of their own. Passwords are stored only as scrypt hashes.
 async function readAccounts() {
