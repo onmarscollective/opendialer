@@ -133,6 +133,8 @@ Light is the default. Switch themes or toggle Liquid Glass from the sidebar. In 
 | Optional: a **Google Cloud OAuth client** (free) | Send lead emails from your Gmail and see replies in Unibox. Setup steps: [Connecting Gmail](#connecting-gmail-for-lead-email), also in Settings → Admin → Server | https://console.cloud.google.com |
 | Optional: a **Groq** or **OpenRouter** key | AI features | https://console.groq.com/keys |
 
+PostgreSQL mode supports Node.js 22.12 or newer. JSON file storage needs the built-in SQLite module: use Node.js 22.13 or newer in the 22.x line, 23.4 or newer in the 23.x line, or Node.js 24 or newer. Stop older Open Dialer processes before starting version 2.5.0; earlier versions do not coordinate writes with it. Keep file storage on a local filesystem.
+
 ### Connecting Gmail for lead email
 
 Gmail is optional. A server admin sets it up once in Google Cloud (about 10 minutes); the same steps are in the app under Settings → Admin → Server, and in the setup wizard.

@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.5.0
+
+- Coordinate workspace writes and waiting automation runs across server processes, while preserving uncertain deliveries for review.
+
 ## 2.4.0
 
 - Preserve waiting automation progress across restarts and let managers review uncertain message sends without resending them automatically.

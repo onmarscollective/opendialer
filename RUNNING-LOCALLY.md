@@ -28,6 +28,7 @@ The tunnel gets a new address every time you start. That's fine: the app sends t
 The quickest way is the setup wizard, `OpenDialerSetup.exe` from the project's GitHub releases: it installs what's missing (Node.js, PostgreSQL 17, cloudflared), creates the database and writes `.env` for you. `npm run setup` does the database and `.env` part from a terminal. The steps below are the manual way, using PostgreSQL in Docker.
 
 - **Node.js** (version 22 or newer) and the project's packages: run `npm install` in this folder once.
+- When using JSON file storage instead of PostgreSQL, use Node.js 22.13 or newer in the 22.x line, 23.4 or newer in the 23.x line, or Node.js 24 or newer for its built-in SQLite locking. Keep the data directory on a local filesystem. Stop all older Open Dialer processes before starting version 2.5.0, since older versions do not participate in coordination.
 - **cloudflared**, Cloudflare's tunnel program. If it's missing, the start window says so. Install it with:
 
   ```
