@@ -854,7 +854,7 @@ html { scrollbar-gutter: stable; }
 .task-group > summary b { color: var(--color-text); font-size: var(--font-size-body); }
 .task-group__chevron { justify-self: center; transition: transform 120ms ease-out; }
 .task-group[open] .task-group__chevron { transform: rotate(90deg); }
-.task-group .task-item { padding-left: calc(var(--space-5) + 20px + var(--space-4)); border-top: 1px solid var(--color-border); border-bottom: 0; }
+.task-group .task-item { border-top: 1px solid var(--color-border); border-bottom: 0; }
 @media (max-width: 900px) { .task-add { grid-template-columns: 1fr 1fr; } .task-add input:first-child { grid-column: 1 / -1; } }
 .task-done { display: grid; grid-template-columns: minmax(0, 1fr) 20px; align-items: center; gap: var(--space-3); padding: var(--space-3) var(--space-5); border-bottom: 1px solid var(--color-border); }
 .task-done:last-of-type { border-bottom: 0; }
