@@ -590,6 +590,7 @@ function visibleState(state) {
     tasks: state.tasks.filter((task) => task.userId === currentUser().id),
     campaignSettings: Object.fromEntries(Object.entries(state.campaignSettings).filter(([name]) => campaigns.has(name))),
     activity: [],
+    scheduled: [],
     dncNumbers: [],
   };
 }
@@ -1267,7 +1268,7 @@ const waitMs = { minutes: 60_000, hours: 3_600_000, days: 86_400_000 };
 // state.scheduled, which the minute ticker picks up when it's due; other branches carry on meanwhile.
 // ctx: { outcome, sid (the transcribed call), keepDue (the caller already picked a follow-up time) }.
 // `from` is a list of node ids, or a step index from a job saved before the graph editor.
-async function runAutomation(item, leadId, ctx, from) {
+async function runAutomation(item, leadId, ctx, from, jobId = "") {
   const state = await readState();
   const lead = state.leads.find((entry) => entry.id === leadId);
   if (!lead) return;
@@ -1276,7 +1277,8 @@ async function runAutomation(item, leadId, ctx, from) {
   if (campaign === undefined) return;
   const call = state.calls.find((entry) => entry.leadId === leadId && ((ctx.sid && entry.sid === ctx.sid) || (ctx.callId && entry.id === ctx.callId))) || null;
   const text = (call?.transcript || []).map((line) => `${line.who === "you" ? "You" : "Them"}: ${line.text}`).join("\n");
-  const outputs = { ...(ctx.outputs || {}) };
+  const progress = jobId ? (state.scheduled || []).find((job) => job.id === jobId)?.progress : null;
+  const outputs = { ...(progress?.outputs || ctx.outputs || {}) };
   const callTime = call?.sid && call.at ? new Date(call.at) : null;
   const context = { transcript: text, outcome: ctx.outcome || "", call_time: callTime && !Number.isNaN(callTime.getTime()) ? callTime.toISOString() : "", message: ctx.message || "" };
   const resolveValue = (key) => key.startsWith("qualifier:") ? (key === "qualifier:__all__" ? (Object.values(ctx.qualifiers || {}).every((value) => value === true) && Object.keys(ctx.qualifiers || {}).length ? "Yes" : "No") : ctx.qualifiers?.[key.slice(10)] === true ? "Yes" : ctx.qualifiers?.[key.slice(10)] === false ? "No" : "") : key.startsWith("output:") ? String(outputs[key.slice(7)] || "") : Object.hasOwn(context, key) ? context[key] : automationField(key, view, state.campaignSettings, campaign);
@@ -1288,13 +1290,46 @@ async function runAutomation(item, leadId, ctx, from) {
   let stage = "";
   let due = "";
   const waits = [];
-  let emailThread = ctx.emailThread || "", emailSentAt = ctx.emailSentAt || "";
-  const emailThreads = Array.isArray(ctx.emailThreads) ? [...ctx.emailThreads] : emailThread ? [{ thread: emailThread, at: emailSentAt }] : [];
+  let emailThread = progress?.emailThread || ctx.emailThread || "", emailSentAt = progress?.emailSentAt || ctx.emailSentAt || "";
+  const emailThreads = Array.isArray(progress?.emailThreads) ? [...progress.emailThreads] : Array.isArray(ctx.emailThreads) ? [...ctx.emailThreads] : emailThread ? [{ thread: emailThread, at: emailSentAt }] : [];
   const blocked = lead.testOnly || lead.dnc || state.dncNumbers.includes(phoneKey(lead.phone));
   const { nodes, edges } = flowGraph(item);
   const after = (id, port = "out") => edges.filter((edge) => edge.from === id && edge.port === port).map((edge) => edge.to);
-  const queue = Array.isArray(from) ? [...from] : typeof from === "number" ? [`s${from}`] : after("trigger");
-  const ran = new Set();
+  const queue = progress ? [...progress.queue] : Array.isArray(from) ? [...from] : typeof from === "number" ? [`s${from}`] : after("trigger");
+  const ran = new Set(progress?.ran || []);
+  const messages = [];
+  let uncertain = false;
+  // Commit a completed node, its effects, and the remaining graph together.
+  const checkpoint = async () => updateState((fresh) => {
+    const job = (fresh.scheduled || []).find((entry) => entry.id === jobId);
+    if (!job) throw new Error("Scheduled automation no longer exists.");
+    const person = fresh.leads.find((entry) => entry.id === leadId);
+    if (person) {
+      if (Object.keys(details).length) person.details = { ...(person.details || {}), ...details };
+      if (stage && !person.dnc) enterStage(person, stage);
+      if (due && !person.dnc && !["Won", "Lost"].includes(person.status)) person.due = due;
+      if (stage || due || Object.keys(details).length) activity(fresh, "Automation ran", `${item.name} · ${leadLabel(person)}${stage ? ` · ${stage}` : ""}`);
+    }
+    fresh.scheduled.push(...waits);
+    fresh.messages ||= [];
+    for (const message of messages) if (!fresh.messages.some((entry) => entry.sid === message.sid)) fresh.messages.unshift(message);
+    for (const [action, detail] of log) activity(fresh, action, detail);
+    job.progress = { queue: [...queue], ran: [...ran], outputs: { ...outputs }, emailThread, emailSentAt, emailThreads: [...emailThreads] };
+    job.status = "running";
+    delete job.uncertain;
+  });
+  const markSending = async (channel) => {
+    if (!jobId) return;
+    await updateState((fresh) => {
+      const job = (fresh.scheduled || []).find((entry) => entry.id === jobId);
+      if (!job) throw new Error("Scheduled automation no longer exists.");
+      job.status = "uncertain";
+      job.uncertain = { node: idForSend, channel, at: new Date().toISOString() };
+      activity(fresh, "Automation delivery pending", `${item.name} · ${leadLabel(lead)} · ${channel}: if no sent confirmation follows, check the provider before taking further action; this job will not retry automatically`);
+    });
+    uncertain = true;
+  };
+  let idForSend = "";
   while (queue.length) {
     const id = queue.shift();
     const node = nodes.find((entry) => entry.id === id);
@@ -1302,6 +1337,9 @@ async function runAutomation(item, leadId, ctx, from) {
     if (!node?.step || ran.has(id)) continue;
     ran.add(id);
     const step = node.step;
+    idForSend = id;
+    let nodeFailed = false;
+    try {
     if (step.type === "if") {
       queue.push(...after(id, automationMatches(step, resolveValue(step.field)) ? "yes" : "no"));
       continue;
@@ -1344,15 +1382,20 @@ async function runAutomation(item, leadId, ctx, from) {
       else if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(to)) log.push(["Automation email skipped", `${item.name} · ${leadLabel(lead)} has no email address`]);
       else {
         try {
+          await markSending("email");
           if (state.gmail) {
             const subject = cleanText(fill(step.subject), 200), body = fill(step.body), sender = step.from || state.gmail.from;
             const sent = await sendGmail(state.gmail, to, subject, body, sender);
             emailThread = sent.threadId; emailSentAt = new Date().toISOString();
             emailThreads.push({ thread: emailThread, at: emailSentAt });
-            await updateState((fresh) => { fresh.messages ||= []; fresh.messages.unshift({ sid: `gmail:${sent.id}`, channel: "email", provider: "gmail", threadId: sent.threadId, from: to, sender, subject, leadId: lead.id, body, at: emailSentAt, mediaCount: 0, direction: "outgoing" }); });
+            const message = { sid: `gmail:${sent.id}`, channel: "email", provider: "gmail", threadId: sent.threadId, from: to, sender, subject, leadId: lead.id, body, at: emailSentAt, mediaCount: 0, direction: "outgoing" };
+            if (jobId) messages.push(message); else await updateState((fresh) => { fresh.messages ||= []; fresh.messages.unshift(message); });
           } else await sendPlainEmail(config, to, cleanText(fill(step.subject), 200), fill(step.body));
+          uncertain = false;
           log.push(["Automation email sent", `${item.name} · ${leadLabel(lead)} · ${to}`]);
         } catch (error) {
+          if (uncertain) { console.error(`[open-dialer] Scheduled email needs review: ${error.message}`); break; }
+          if (jobId) throw error;
           log.push(["Automation step failed", `${item.name} · email: ${error.message}`]);
         }
       }
@@ -1367,14 +1410,15 @@ async function runAutomation(item, leadId, ctx, from) {
       else {
         try {
           const body = fill(step.text).slice(0, 1600);
+          await markSending("text");
           const sent = await twilioRequest(state.connection, "/Messages.json", smsSendParams(to, state.connection.selectedNumber, body));
-          await updateState((fresh) => {
-            fresh.messages ||= [];
-            if (fresh.messages.some((message) => message.sid === sent.sid)) return false;
-            fresh.messages.unshift({ sid: sent.sid, from: to, leadId: lead.id, body, at: new Date().toISOString(), mediaCount: 0, direction: "outgoing", status: sent.status || "queued", statusTracking: true });
-          });
+          const message = { sid: sent.sid, from: to, leadId: lead.id, body, at: new Date().toISOString(), mediaCount: 0, direction: "outgoing", status: sent.status || "queued", statusTracking: true };
+          if (jobId) messages.push(message); else await updateState((fresh) => { fresh.messages ||= []; if (!fresh.messages.some((entry) => entry.sid === sent.sid)) fresh.messages.unshift(message); });
+          uncertain = false;
           log.push(["Automation text sent", `${item.name} · ${leadLabel(lead)} · ${to}`]);
         } catch (error) {
+          if (uncertain) { console.error(`[open-dialer] Scheduled text needs review: ${error.message}`); break; }
+          if (jobId) throw error;
           log.push(["Automation step failed", `${item.name} · text: ${error.message}`]);
         }
       }
@@ -1389,7 +1433,18 @@ async function runAutomation(item, leadId, ctx, from) {
       continue;
     }
     queue.push(...after(id));
+    } catch (error) {
+      nodeFailed = true;
+      throw error;
+    } finally {
+      if (jobId && !uncertain && !nodeFailed) {
+        await checkpoint();
+        for (const key of Object.keys(details)) delete details[key];
+        stage = ""; due = ""; waits.length = 0; log.length = 0; messages.length = 0;
+      }
+    }
   }
+  if (jobId) return;
   if (!Object.keys(details).length && !stage && !due && !waits.length && !log.length) return;
   await updateState((fresh) => {
     const person = fresh.leads.find((entry) => entry.id === leadId);
@@ -1431,30 +1486,38 @@ async function runTranscribed(sid) {
   });
 }
 // The minute ticker: picks up automations whose Wait is over, in every workspace.
+const activeScheduledJobs = new Set();
+let runningDueJobs = false;
 async function runDueJobs() {
-  const accounts = await readAccounts();
-  for (const { id: ws } of accounts.workspaces) {
-    await requestContext.run({ ws, locked: false }, async () => {
-      let gmailSynced = true;
-      try { await syncGmail(); } catch (error) { gmailSynced = false; console.error(`[open-dialer] Gmail sync (${ws}): ${error.message}`); }
-      const due = await updateState((state) => {
-        const now = Date.now();
-        const ready = (state.scheduled || []).filter((job) => job.runAt <= now && ((gmailSynced && state.gmail) || !job.ctx?.emailThread));
-        if (!ready.length) return false;
-        const readyIds = new Set(ready.map((job) => job.id));
-        state.scheduled = state.scheduled.filter((job) => !readyIds.has(job.id));
-        return ready;
-      });
-      for (const job of due || []) {
-        const latest = await readState();
-        const sentThreads = job.ctx?.emailThreads || (job.ctx?.emailThread ? [{ thread: job.ctx.emailThread, at: job.ctx.emailSentAt }] : []);
-        if (sentThreads.some((sent) => latest.messages?.some((message) => message.channel === "email" && message.threadId === sent.thread && message.direction !== "outgoing" && Date.parse(message.at) >= Date.parse(sent.at)))) continue;
-        const item = (latest.automations || []).find((entry) => entry.id === job.automationId);
-        // Switched off or deleted while it waited: it stops here.
-        if (item?.on) await runAutomation(item, job.leadId, job.ctx || {}, job.next);
-      }
-    }).catch((error) => console.error(`[open-dialer] Waiting automations (${ws}): ${error.message}`));
-  }
+  if (runningDueJobs) return;
+  runningDueJobs = true;
+  try {
+    const accounts = await readAccounts();
+    for (const { id: ws } of accounts.workspaces) {
+      await requestContext.run({ ws, locked: false }, async () => {
+        let gmailSynced = true;
+        try { await syncGmail(); } catch (error) { gmailSynced = false; console.error(`[open-dialer] Gmail sync (${ws}): ${error.message}`); }
+        const state = await readState();
+        const due = (state.scheduled || []).filter((job) => job.status !== "uncertain" && job.runAt <= Date.now() && ((gmailSynced && state.gmail) || !(job.progress?.emailThread || job.ctx?.emailThread)));
+        for (const job of due) {
+          activeScheduledJobs.add(`${ws}:${job.id}`);
+          try {
+            const latest = await readState();
+            const sentThreads = job.progress?.emailThreads || job.ctx?.emailThreads || (job.ctx?.emailThread ? [{ thread: job.ctx.emailThread, at: job.ctx.emailSentAt }] : []);
+            const replied = sentThreads.some((sent) => latest.messages?.some((message) => message.channel === "email" && message.threadId === sent.thread && message.direction !== "outgoing" && Date.parse(message.at) >= Date.parse(sent.at)));
+            const item = (latest.automations || []).find((entry) => entry.id === job.automationId);
+            if (!replied && item?.on) await runAutomation(item, job.leadId, job.ctx || {}, job.next, job.id);
+            await updateState((fresh) => {
+              const current = (fresh.scheduled || []).find((entry) => entry.id === job.id);
+              if (!current || current.status === "uncertain") return false;
+              fresh.scheduled = fresh.scheduled.filter((entry) => entry.id !== job.id);
+            });
+          } catch (error) { console.error(`[open-dialer] Waiting automation (${ws}, ${job.id}): ${error.message}`); }
+          finally { activeScheduledJobs.delete(`${ws}:${job.id}`); }
+        }
+      }).catch((error) => console.error(`[open-dialer] Waiting automations (${ws}): ${error.message}`));
+    }
+  } finally { runningDueJobs = false; }
 }
 
 // Runs after the response, outside the request's state lock, so its own save waits its turn like any other.
@@ -2085,7 +2148,7 @@ async function route(req, res, url) {
     const ownerOnly = [
       ["POST", /^\/api\/twilio\/(validate|connection)$/], ["DELETE", /^\/api\/twilio\/connection$/], ["PATCH", /^\/api\/twilio\/connection$/], ["GET", /^\/api\/twilio\/account-check$/],
       ["PATCH", /^\/api\/settings$/], ["PUT", /^\/api\/settings\/fields$/], ["POST", /^\/api\/leads\/(import|delete|assign)$/], ["DELETE", /^\/api\/leads\/[^/]+$/], ["DELETE", /^\/api\/dnc\/[^/]+$/], ["POST", /^\/api\/dnc$/],
-      ["PUT", /^\/api\/campaigns\/script$/], ["POST", /^\/api\/campaigns\/script-pdf$/], ["DELETE", /^\/api\/campaigns\/script-pdf$/], ["PUT", /^\/api\/automations$/], ["GET", /^\/api\/twilio\/incoming-setup$/], ["POST", /^\/api\/twilio\/incoming-setup$/], ["PATCH", /^\/api\/settings\/features$/], ["PUT", /^\/api\/email\/settings$/], ["DELETE", /^\/api\/email\/settings$/], ["POST", /^\/api\/email\/test$/], ["POST", /^\/api\/voicemails$/], ["PATCH", /^\/api\/voicemails\/[^/]+$/], ["DELETE", /^\/api\/voicemails\/[^/]+$/],
+      ["PUT", /^\/api\/campaigns\/script$/], ["POST", /^\/api\/campaigns\/script-pdf$/], ["DELETE", /^\/api\/campaigns\/script-pdf$/], ["PUT", /^\/api\/automations$/], ["POST", /^\/api\/automations\/jobs\/[^/]+\/resolve$/], ["GET", /^\/api\/twilio\/incoming-setup$/], ["POST", /^\/api\/twilio\/incoming-setup$/], ["PATCH", /^\/api\/settings\/features$/], ["PUT", /^\/api\/email\/settings$/], ["DELETE", /^\/api\/email\/settings$/], ["POST", /^\/api\/email\/test$/], ["POST", /^\/api\/voicemails$/], ["PATCH", /^\/api\/voicemails\/[^/]+$/], ["DELETE", /^\/api\/voicemails\/[^/]+$/],
       ["POST", /^\/api\/team$/], ["PATCH", /^\/api\/team\/[^/]+$/], ["DELETE", /^\/api\/team\/[^/]+$/], ["PATCH", /^\/api\/workspace$/],
       ["PUT", /^\/api\/ai\/settings$/], ["DELETE", /^\/api\/ai\/settings$/], ["POST", /^\/api\/ai\/(preview|forget)$/],
       ["POST", /^\/api\/gmail\/(start|sender)$/], ["GET", /^\/api\/gmail\/callback$/], ["DELETE", /^\/api\/gmail\/connection$/],
@@ -2526,6 +2589,37 @@ async function route(req, res, url) {
       activity(state, typeof activate === "string" ? "Script in use changed" : typeof remove === "string" ? "Script deleted" : Array.isArray(pinned) && typeof script !== "string" ? "Pinned details updated" : typeof script !== "string" ? "Script variables saved" : "Campaign settings saved", name);
       await writeState(state);
       return json(res, 200, state.campaignSettings[name]);
+    }
+    const resolveJob = url.pathname.match(/^\/api\/automations\/jobs\/([^/]+)\/resolve$/);
+    if (resolveJob && req.method === "POST") {
+      const { action } = await getBody(req);
+      if (!["discard", "continue"].includes(action)) return json(res, 400, { error: "Choose discard or continue." });
+      const id = decodeURIComponent(resolveJob[1]);
+      if (activeScheduledJobs.has(`${currentWorkspace()}:${id}`)) return json(res, 409, { error: "This automation is still running. Wait for it to finish before reviewing it." });
+      const result = await updateState((state) => {
+        const job = (state.scheduled || []).find((entry) => entry.id === id);
+        if (!job || job.status !== "uncertain" || !job.uncertain?.node) return false;
+        const item = (state.automations || []).find((entry) => entry.id === job.automationId);
+        if (action === "continue") {
+          if (!item) return false;
+          const graph = flowGraph(item);
+          const node = graph.nodes.find((entry) => entry.id === job.uncertain.node);
+          if (!node || !["sms", "email"].includes(node.step?.type)) return false;
+          const progress = job.progress || { queue: Array.isArray(job.next) ? [...job.next] : [`s${job.next}`], ran: [], outputs: { ...(job.ctx?.outputs || {}) }, emailThread: job.ctx?.emailThread || "", emailSentAt: job.ctx?.emailSentAt || "", emailThreads: Array.isArray(job.ctx?.emailThreads) ? [...job.ctx.emailThreads] : job.ctx?.emailThread ? [{ thread: job.ctx.emailThread, at: job.ctx.emailSentAt || "" }] : [] };
+          const index = progress.queue.indexOf(job.uncertain.node);
+          if (index < 0) return false;
+          progress.queue.splice(index, 1);
+          progress.ran = [...new Set([...(progress.ran || []), job.uncertain.node])];
+          progress.queue.push(...graph.edges.filter((edge) => edge.from === job.uncertain.node && edge.port === "out").map((edge) => edge.to));
+          job.progress = progress;
+          job.status = "running";
+          delete job.uncertain;
+        } else state.scheduled = state.scheduled.filter((entry) => entry.id !== id);
+        activity(state, "Automation delivery reviewed", `${item?.name || "Automation"} · ${action === "continue" ? "continued without resending the reviewed message" : "stopped after delivery review"}`);
+        return true;
+      });
+      if (!result) return json(res, 409, { error: "This job is no longer awaiting review or its automation has changed." });
+      return json(res, 200, { ok: true });
     }
     if (url.pathname === "/api/automations" && req.method === "PUT") {
       const { automations } = await getBody(req);

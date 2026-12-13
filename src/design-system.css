@@ -1633,6 +1633,12 @@ button.flow-node:hover { border-color: var(--color-accent-text); transform: tran
 
 /* Automations, n8n style: the list, the canvas chain, and the pickers in the side panel. */
 .automation-list { display: grid; gap: var(--space-2); }
+.automation-review { display: grid; gap: var(--space-3); padding: var(--space-4); border: 1px solid var(--color-border); border-radius: var(--radius-surface); background: var(--color-surface); }
+.automation-review h2, .automation-review p { margin: 0; }
+.automation-review p, .automation-review__job span { color: var(--color-text-muted); }
+.automation-review__job { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-3); padding-top: var(--space-3); border-top: 1px solid var(--color-border); }
+.automation-review__job > div:first-child { display: grid; gap: 4px; }
+.automation-review__actions { display: flex; flex-wrap: wrap; gap: var(--space-2); }
 .automation-row { display: flex; align-items: center; gap: var(--space-3); padding-right: var(--space-4); border: 1px solid var(--color-border); border-radius: var(--radius-surface); background: var(--color-surface); }
 .automation-row:has(.automation-export[open]) { position: relative; z-index: 2; }
 .automation-row.is-off .automation-row__icon { opacity: 0.65; }

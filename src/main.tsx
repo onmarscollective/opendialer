@@ -209,6 +209,7 @@ function dealValue(lead: Lead, settings: Record<string, CampaignSettings>) {
 }
 type State = {
   automations?: Automation[];
+  scheduled?: { id: string; automationId: string; leadId: string; status?: string; uncertain?: { node: string; channel: string; at: string } }[];
   tasks?: Task[];
   campaignSettings?: Record<string, CampaignSettings>;
   leads: Lead[];
@@ -2115,7 +2116,7 @@ function App() {
           />
         )}
         {screen === "scripts" && <ScriptsPage leads={state.leads} calls={state.calls} settings={state.campaignSettings || {}} campaign={allPicked ? "" : singleCampaign} onPick={setCampaign} onEdit={editCampaign} onChanged={async (message) => { await refresh(); setNotice(message); }} />}
-        {screen === "automations" && <AutomationsPage actionHost={pageActions} automations={state.automations || []} leads={state.leads} settings={state.campaignSettings || {}} vault={state.voicemails || []} onRefresh={refresh} onOpenVault={() => setScreen("voicemails")} />}
+        {screen === "automations" && <AutomationsPage actionHost={pageActions} automations={state.automations || []} scheduled={state.me.role === "owner" ? state.scheduled || [] : []} leads={state.leads} settings={state.campaignSettings || {}} vault={state.voicemails || []} onRefresh={refresh} onOpenVault={() => setScreen("voicemails")} />}
         {screen === "voicemails" && <VoicemailsPage actionHost={pageActions} vault={state.voicemails || []} automations={state.automations || []} settings={state.campaignSettings || {}} campaigns={campaigns} defaultCampaign={singleCampaign} onRefresh={refresh} onNotice={setNotice} />}
         {screen === "campaigns" && (
           <Campaigns
@@ -5600,7 +5601,7 @@ function AutomationExport({ item }: { item: Automation }) {
 
 // The Automations page: every automation in the workspace. New ones start by picking a trigger, then open on the
 // canvas, where the trigger node says which campaigns it listens to.
-function AutomationsPage({ actionHost, automations, leads, settings, vault, onRefresh, onOpenVault }: { actionHost: HTMLElement | null; automations: Automation[]; leads: Lead[]; settings: Record<string, CampaignSettings>; vault: Recording[]; onRefresh: () => Promise<unknown>; onOpenVault: () => void }) {
+function AutomationsPage({ actionHost, automations, scheduled, leads, settings, vault, onRefresh, onOpenVault }: { actionHost: HTMLElement | null; automations: Automation[]; scheduled: NonNullable<State["scheduled"]>; leads: Lead[]; settings: Record<string, CampaignSettings>; vault: Recording[]; onRefresh: () => Promise<unknown>; onOpenVault: () => void }) {
   const [openId, setOpenId] = useState<string | null>(null);
   const [visibleAutomations, setVisibleAutomations] = useState(20);
   // A new automation opens at once, before the save comes back.
@@ -5608,6 +5609,20 @@ function AutomationsPage({ actionHost, automations, leads, settings, vault, onRe
   const [picking, setPicking] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const [resolving, setResolving] = useState<string | null>(null);
+  const uncertainJobs = scheduled.filter((job) => job.status === "uncertain" && job.uncertain);
+  const resolveJob = async (id: string, action: "discard" | "continue") => {
+    const prompt = action === "continue" ? "Continue this automation? The uncertain message will not be sent again. Check the provider first; email reply tracking for this message may be unavailable." : "Stop this automation run? Its remaining steps will not run.";
+    if (!window.confirm(prompt)) return;
+    setError(null);
+    setResolving(id);
+    try {
+      await api(`/api/automations/jobs/${encodeURIComponent(id)}/resolve`, { method: "POST", body: JSON.stringify({ action }) });
+      await onRefresh();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Couldn't resolve the automation run.");
+    } finally { setResolving(null); }
+  };
   const list = automations;
   const save = async (next: Automation[]) => {
     setError(null);
@@ -5642,6 +5657,14 @@ function AutomationsPage({ actionHost, automations, leads, settings, vault, onRe
     <section className="flow-page">
       {actionHost && createPortal(<button type="button" className="primary-button" onClick={() => setPicking(true)}><Plus size={16} aria-hidden="true" /> New automation</button>, actionHost)}
       {error && <p className="form-error" role="alert">{error}</p>}
+      {uncertainJobs.length > 0 && <section className="automation-review" aria-label="Automation runs needing review">
+        <h2>Automation runs need review</h2>
+        <p>These messages may have been sent, but their delivery could not be confirmed. Check your email or text provider before deciding. Continuing skips the uncertain message and runs the remaining steps; email reply tracking for that message may be unavailable.</p>
+        {uncertainJobs.map((job) => <article className="automation-review__job" key={job.id}>
+          <div><b>{automations.find((item) => item.id === job.automationId)?.name || "Deleted automation"}</b><span>{leads.find((lead) => lead.id === job.leadId)?.name || "Unknown lead"} · {job.uncertain?.channel === "text" ? "Text" : "Email"} · {job.uncertain?.at ? new Date(job.uncertain.at).toLocaleString() : "Time unknown"}</span></div>
+          <div className="automation-review__actions"><button type="button" className="quiet-button" disabled={Boolean(resolving)} onClick={() => void resolveJob(job.id, "discard")}>Stop run</button><button type="button" className="quiet-button" disabled={Boolean(resolving)} onClick={() => void resolveJob(job.id, "continue")}>Continue without resending</button></div>
+        </article>)}
+      </section>}
       {list.length ? (
         <div className="automation-list">
           {list.slice(0, visibleAutomations).map((item) => {
