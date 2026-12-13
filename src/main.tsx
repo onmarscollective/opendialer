@@ -3880,7 +3880,7 @@ function LeadList({
           </thead>
           <tbody>
             {shownLeads.map((lead) => {
-              const tag = lead.dnc ? "do not call" : lead.due && !["Unscheduled", "Won", "Lost", "Follow up"].includes(lead.due) ? `next: ${lead.due.replace("T", " ")}` : lead.status.toLowerCase();
+              const nextDue = !lead.dnc && lead.due && !["Unscheduled", "Won", "Lost", "Follow up"].includes(lead.due) ? `Next: ${lead.due.replace("T", " ")}` : null;
               const statusLabel = lead.dnc ? "DNC" : lead.status;
               const latest = lastCall.get(lead.id);
               return (
@@ -3893,7 +3893,6 @@ function LeadList({
                       <span>
                         <b>{leadLabel(lead)}</b>
                         <small>{leadSubtitle(lead)}</small>
-                        <em>{tag}</em>
                       </span>
                     </span>
                   </button>
@@ -3914,6 +3913,7 @@ function LeadList({
                     )}
                   </span>
                   <FollowUpTag lead={lead} calls={calls} />
+                  {nextDue && <small>{nextDue}</small>}
                 </td>
                 <td><span className="next-step">{latest ? <>{latest.outcome}<small>{new Date(latest.at).toLocaleDateString()}</small></> : "Not yet"}</span></td>
                 <td>{lead.campaigns?.length ? <span className="campaign-tags">{lead.campaigns.map((name, index) => <span key={name}>{index > 0 && ", "}<button type="button" className="text-link" onClick={() => onCampaign(name)} title={`Show only ${name}`}>{name}</button></span>)}</span> : <span className="empty-cell">—</span>}{team.length > 1 && <small className="lead-assignee">{team.find((member) => member.id === lead.assignedTo)?.name || "Unassigned"}</small>}</td>
