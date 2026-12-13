@@ -620,6 +620,52 @@ function safeState(state) {
   const gmail = state.gmail ? { address: state.gmail.address, aliases: state.gmail.aliases, from: state.gmail.from } : null;
   return { ...safe, unibox: { read: markers.read || [], starred }, gmail, gmailConfigured: Boolean(gmailClient()), connection: state.connection ? connection : null, ai: { ...ai, ready: Boolean(key || process.env.GROQ_API_KEY || process.env.OPENROUTER_API_KEY) }, email: { ...email, saved: Boolean(emailKey), envFallback, effectiveFrom } };
 }
+
+// Short-lived, bounded snapshots let a polling browser request only changes. Each
+// snapshot is scoped to the authenticated user and the workspace being viewed.
+const stateSnapshots = new Map();
+let stateSnapshotBytes = 0;
+const stateSnapshotLimit = 32 * 1024 * 1024;
+function stateResponse(payload, token) {
+  const scope = `${currentWorkspace()}:${currentUser().id}`;
+  const now = Date.now();
+  for (const [key, item] of stateSnapshots) {
+    if (item.expires > now) continue;
+    stateSnapshotBytes -= item.size;
+    stateSnapshots.delete(key);
+  }
+  const old = typeof token === "string" ? stateSnapshots.get(token) : null;
+  const previous = old?.scope === scope ? old.payload : null;
+  const serialized = JSON.stringify(payload);
+  // Compare exactly what JSON clients can receive, including omitted undefined fields.
+  payload = JSON.parse(serialized);
+  const size = Buffer.byteLength(serialized);
+  let nextToken = "";
+  if (size <= stateSnapshotLimit) {
+    while (stateSnapshotBytes + size > stateSnapshotLimit && stateSnapshots.size) {
+      const [key, item] = stateSnapshots.entries().next().value;
+      stateSnapshotBytes -= item.size;
+      stateSnapshots.delete(key);
+    }
+    nextToken = randomBytes(18).toString("base64url");
+    stateSnapshots.set(nextToken, { scope, payload, size, expires: now + 5 * 60_000 });
+    stateSnapshotBytes += size;
+  }
+  if (!previous) return { token: nextToken, full: payload };
+  const changes = [];
+  for (const [key, value] of Object.entries(payload)) {
+    const before = previous[key];
+    if (Array.isArray(value) && Array.isArray(before)) {
+      let start = 0;
+      while (start < value.length && start < before.length && JSON.stringify(value[start]) === JSON.stringify(before[start])) start++;
+      let end = 0;
+      while (end < value.length - start && end < before.length - start && JSON.stringify(value[value.length - 1 - end]) === JSON.stringify(before[before.length - 1 - end])) end++;
+      if (start !== value.length || start !== before.length) changes.push([key, "splice", start, before.length - start - end, value.slice(start, value.length - end)]);
+    } else if (JSON.stringify(value) !== JSON.stringify(before)) changes.push([key, "set", value]);
+  }
+  const removed = Object.keys(previous).filter((key) => !Object.hasOwn(payload, key));
+  return { token: nextToken, changes, removed };
+}
 function activity(state, action, detail, leadId) {
   state.activity.unshift({
     id: `event_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
@@ -2297,7 +2343,7 @@ async function route(req, res, url) {
       const me = currentUser();
       const state = await readState();
       // callbackReachable tells the setup guide whether Twilio could fetch the call instructions from this app.
-      return json(res, 200, {
+      const payload = {
         ...safeState(visibleState(state)),
         callbackReachable: !/\/\/(localhost|127\.0\.0\.1|\[::1\])(:|\/|$)/.test(publicOrigin(req)),
         me: { ...publicUser(me), home: me.workspace, ...(isActing() ? { role: "owner" } : {}) },
@@ -2305,7 +2351,8 @@ async function route(req, res, url) {
         team: accounts.users.filter((item) => item.workspace === currentWorkspace()).map((item) => publicUser(item, isOwner())),
         acting: isActing() ? { id: currentWorkspace(), home: accounts.workspaces.find((item) => item.id === me.workspace)?.name || "your company" } : null,
         emailReady: emailReady(state),
-      });
+      };
+      return json(res, 200, req.headers["x-state-sync"] === "1" ? stateResponse(payload, req.headers["x-state-token"]) : payload);
     }
     if (url.pathname === "/api/analytics/call-cost" && req.method === "GET") {
       if (!isOwner()) return json(res, 403, { error: "Only the workspace owner can view Twilio charges." });
