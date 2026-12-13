@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.4.0
+
+- Preserve waiting automation progress across restarts and let managers review uncertain message sends without resending them automatically.
+
 ## 2.3.0
 
 - Reduce workspace refresh transfers by sending changes after the initial load.
