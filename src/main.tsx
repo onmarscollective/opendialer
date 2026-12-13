@@ -6,6 +6,7 @@ import { createPortal } from "react-dom";
 import { preparePhoneAudio } from "./phone-audio";
 import { incomingLead } from "./incoming-caller";
 import { defaultDnd, dndActive, dndAllowsAlert, dndScheduleEnd, type DndOptions } from "./dnd";
+import { gmailCallbackForGuide } from "./gmail-callback";
 import {
   Inbox,
   Send,
@@ -2026,7 +2027,7 @@ function App() {
         )}
         {screen === "analytics" && <Analytics calls={scoped.calls} team={state.team} isOwner={state.me.role === "owner"} campaign={activeCampaign} onOpenCalls={() => setScreen("calls")} />}
         {screen === "unibox" && <Unibox messages={state.messages || []} markers={state.unibox || { read: [], starred: [] }} leads={state.leads} onRefresh={refresh} onCompose={openLeadMessage} onOpenLead={(id) => { setSelectedId(id); setScreen("queue"); }} onSetup={() => { setSettingsPage({ page: "incoming", key: Date.now() }); setScreen("settings"); }} />}
-        {screen === "calendar" && <CalendarPage />}
+        {screen === "calendar" && <CalendarPage localSetup={localSetup} />}
         {screen === "home" && (
           <Home
             state={state}
@@ -2270,9 +2271,10 @@ function LeadMessageComposer({ lead, channel, campaign, gmail, sender, center, i
 }
 
 type CalendarData = { connected: boolean; configured?: boolean; redirect?: string; calendars?: { id: string; name: string; writable: boolean; primary: boolean }[]; events?: { id: string; calendarId: string; calendarName: string; title: string; start: { date?: string; dateTime?: string }; end: { date?: string; dateTime?: string }; location: string; description: string; meetingLink: string }[] };
-function CalendarPage() {
+function CalendarPage({ localSetup }: { localSetup: boolean }) {
   const [month, setMonth] = useState(() => { const date = new Date(); return new Date(date.getFullYear(), date.getMonth(), 1); });
   const [data, setData] = useState<CalendarData | null>(null);
+  const calendarGuide = gmailCallbackForGuide(data?.redirect || `${window.location.origin}/api/calendar/callback`, window.location.origin);
   const [error, setError] = useState(""); const [busy, setBusy] = useState(false); const [creating, setCreating] = useState(false);
   const [title, setTitle] = useState(""); const [start, setStart] = useState(""); const [end, setEnd] = useState(""); const [calendarId, setCalendarId] = useState(""); const [location, setLocation] = useState(""); const [description, setDescription] = useState("");
   const load = async () => {
@@ -2291,7 +2293,7 @@ function CalendarPage() {
     catch (cause) { setError(cause instanceof Error ? cause.message : "Could not save the event."); } finally { setBusy(false); }
   };
   return <section className="calendar-page" aria-label="Google Calendar">
-    {!data?.connected ? <div className="settings-panel calendar-connect"><CalendarDays size={24} /><h2>Connect Google Calendar</h2><p>See your meetings and create calendar entries here. Bookings made through your existing link can appear when they sync to Google Calendar.</p><p>Your calendar is connected to your own Open Dialer account. Events created here do not send invitations.</p><button type="button" className="primary-button" disabled={busy} onClick={() => void connect()}>{busy ? "Connecting…" : "Connect Google Calendar"}</button><details><summary>Google setup</summary><ol><li>In <a href="https://console.cloud.google.com/" target="_blank" rel="noreferrer">Google Cloud Console <ExternalLink size={13} /></a>, select the project used for your Open Dialer Google client and enable the Google Calendar API.</li><li>In the OAuth consent screen, add the Calendar events and calendar list permissions. If the app is in testing, add each person who needs to connect as a test user.</li><li>Add this authorized redirect URI to the web OAuth client:</li></ol><code>{data?.redirect || `${window.location.origin}/api/calendar/callback`}</code><p>A server admin can configure the Google client under Admin settings → Server. If this is a local temporary tunnel, the redirect URI may change when the tunnel restarts.</p></details></div> : <>
+    {!data?.connected ? <div className="settings-panel calendar-connect"><CalendarDays size={24} /><h2>Connect Google Calendar</h2><p>See your meetings and create calendar entries here. Bookings made through your existing link can appear when they sync to Google Calendar.</p><p>Your calendar is connected to your own Open Dialer account. Events created here do not send invitations.</p><button type="button" className="primary-button" disabled={busy} onClick={() => void connect()}>{busy ? "Connecting…" : "Connect Google Calendar"}</button><details><summary>Google setup</summary><ol><li>In <a href="https://console.cloud.google.com/" target="_blank" rel="noreferrer">Google Cloud Console <ExternalLink size={13} /></a>, select the project used for your Open Dialer Google client and enable the Google Calendar API.</li><li>In the OAuth consent screen, add the Calendar events and calendar list permissions. If the app is in testing, add each person who needs to connect as a test user.</li><li>Add this authorized redirect URI to the web OAuth client:</li></ol><code>{calendarGuide.address}</code>{calendarGuide.needsPublicAddress && <p role="alert">This server still uses a local callback. Ask a server admin to save <b>{window.location.origin}</b> as the public address in Settings → Admin → Server before connecting Calendar.</p>}<p>A server admin can configure the Google client under Admin settings → Server. {localSetup ? "A temporary tunnel address can change when Open Dialer restarts; update it in Google Cloud if it does." : "Use this server’s stable public HTTPS address in Google Cloud."}</p></details></div> : <>
       <div className="settings-panel calendar-toolbar"><div><h2>{month.toLocaleDateString(undefined, { month: "long", year: "numeric" })}</h2><p>Your connected calendars · Times shown in your device time zone</p></div><div className="calendar-toolbar__actions"><button type="button" className="quiet-button" aria-label="Previous month" onClick={() => setMonth(new Date(month.getFullYear(), month.getMonth() - 1, 1))}><ChevronLeft size={16} /></button><button type="button" className="quiet-button" onClick={() => { const now = new Date(); setMonth(new Date(now.getFullYear(), now.getMonth(), 1)); }}>Today</button><button type="button" className="quiet-button" aria-label="Next month" onClick={() => setMonth(new Date(month.getFullYear(), month.getMonth() + 1, 1))}><ChevronRight size={16} /></button><button type="button" className="primary-button" disabled={!calendarId} onClick={() => setCreating(true)}><Plus size={16} /> New event</button></div></div>
       <div className="settings-panel calendar-agenda">{data.events?.length ? data.events.map((event) => { const allDay = Boolean(event.start.date && !event.start.dateTime); const date = allDay ? new Date(`${event.start.date}T00:00:00`) : new Date(event.start.dateTime || ""); return <article className="calendar-event" key={`${event.calendarId}:${event.id}`}><div className="calendar-event__date"><b>{date.toLocaleDateString(undefined, { day: "numeric" })}</b><span>{date.toLocaleDateString(undefined, { weekday: "short" })}</span></div><div><h3>{event.title}</h3><p>{allDay ? "All day" : `${date.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })}${event.end.dateTime ? ` – ${new Date(event.end.dateTime).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })}` : ""}`} · {event.calendarName}{event.location ? ` · ${event.location}` : ""}</p>{event.meetingLink && <a href={event.meetingLink} target="_blank" rel="noreferrer">Join meeting <ExternalLink size={13} /></a>}</div></article>; }) : <div className="calendar-empty"><CalendarDays size={24} /><b>No events this month</b><span>Your events will appear here when they are added to your connected calendars.</span></div>}</div>
       <button type="button" className="text-link" onClick={() => { if (window.confirm("Disconnect Google Calendar from your Open Dialer account?")) void api("/api/calendar/connection", { method: "DELETE" }).then(() => { setData(null); return load(); }).catch((cause) => setError(cause instanceof Error ? cause.message : "Could not disconnect.")); }}>Disconnect Google Calendar</button>
@@ -6609,7 +6611,7 @@ function setupSteps(state: State, localSetup: boolean): SetupStep[] {
   return [
     { done: Boolean(state.connection), title: "Connect your Twilio account", body: "Paste your Account SID and Auth Token here and press Validate. Both are on your Twilio Console home page; the link above the fields opens it. They're checked and stored encrypted.", target: "settings", action: "Open Settings", screen: "settings", spot: "twilio" },
     { done: Boolean(state.connection?.selectedNumber), title: "Pick the number leads will see", body: "Once Twilio is connected, your numbers are listed here. Choose the one leads see as caller ID and save it. Need a number? The link here opens your Twilio numbers.", target: "settings", action: "Open Settings", screen: "settings", spot: "number,twilio" },
-    { done: featuresOf(state).incomingCalls, title: "Turn on incoming calls", body: "Optional: open Incoming calls and texts in Settings, then review the Twilio routing and start listening from Calls. Your server and browser need to stay online.", target: "settings", action: "Open Settings", optional: true, screen: "settings", spot: "settings-incoming" },
+    { done: featuresOf(state).incomingCalls, title: "Turn on incoming calls", body: localSetup ? "Open Incoming calls and texts in Settings, connect your number, and start listening from Calls. Keep this computer and its tunnel running." : "Open Incoming calls and texts in Settings, connect your number, and start listening from Calls. Keep your server and its public address online.", target: "settings", action: "Open Settings", optional: true, screen: "settings", spot: "settings-incoming" },
     { done: Boolean(state.connection), title: "Choose how you take calls", body: "\"In this app\" plays calls through your browser: use a headset and allow the microphone. You can switch to Zoiper or your phone here instead.", target: "settings", action: "Open Settings", screen: "settings", spot: "answer-on,twilio" },
     // Optional: whether Twilio can reach the app depends on the address it was opened at (localhost never counts),
     // so as a required step it flickered and could never tick off for good.
@@ -6627,12 +6629,15 @@ function setupSteps(state: State, localSetup: boolean): SetupStep[] {
 
 // Settings → Email: the click-by-click Google Cloud setup for Connect Gmail. Always available (open until set up),
 // so the feature is never hidden behind missing server settings.
-function GmailSetupGuide({ configured, callback = `${window.location.origin}/api/gmail/callback` }: { configured: boolean; callback?: string }) {
+function GmailSetupGuide({ configured, localSetup, callback = `${window.location.origin}/api/gmail/callback` }: { configured: boolean; localSetup: boolean; callback?: string }) {
   const link = (href: string, label: string) => <a className="settings-link" href={href} target="_blank" rel="noreferrer">{label} <ExternalLink size={12} aria-hidden="true" /></a>;
+  const guide = gmailCallbackForGuide(callback, window.location.origin);
   return (
     <details className="settings-help gmail-guide" open={!configured}>
       <summary>{configured ? "How the Gmail connection was set up" : "Set up the Gmail connection (about 10 minutes, once)"}</summary>
       <p>{configured ? "The server already has its Google app. These steps are here for reference or to set it up again." : "A server admin does this once in Google Cloud. After that, each company's manager can press Connect Gmail."}</p>
+      <p>{localSetup ? "For this computer, use the address shown below. If you use a temporary tunnel, its address can change after a restart." : "For a server, use its public HTTPS address below and keep that address the same in Open Dialer and Google Cloud."}</p>
+      {guide.needsPublicAddress && <p role="alert">This server is still configured with a local callback. Before connecting Gmail, save <code>{window.location.origin}</code> as the public address in Settings → Admin → Server. Then use the redirect address below in Google Cloud.</p>}
       <ol>
         <li><b>Open Google Cloud.</b> Go to {link("https://console.cloud.google.com/", "console.cloud.google.com")} and sign in with the Google account that will own the setup.</li>
         <li><b>Create a new project.</b> At the top left, next to the "Google Cloud" logo, click the project picker button (it shows your current project name or "Select a project"). In the window that opens, click <b>New project</b> at the top right, name it <code>Open Dialer</code>, and click <b>Create</b>. When it's ready, open the same picker again and make sure <b>Open Dialer</b> is the selected project.</li>
@@ -6648,7 +6653,7 @@ function GmailSetupGuide({ configured, callback = `${window.location.origin}/api
         </li>
         <li><b>Add the two Gmail permissions.</b> In the left menu open <b>Data Access</b> → <b>Add or remove scopes</b>. Add <code>https://www.googleapis.com/auth/gmail.send</code> (send email as you) and <code>https://www.googleapis.com/auth/gmail.readonly</code> (read the lead's replies into Unibox). Click <b>Update</b>, then <b>Save</b>.</li>
         <li><b>Add yourself as a test user.</b> Still in Google Auth Platform (to get back: <b>APIs &amp; Services</b> → <b>OAuth consent screen</b>, or search "Google Auth Platform"), open <b>Audience</b> in the left menu. Leave the app in <b>Testing</b> (don't click Publish app). Scroll to <b>Test users</b>, click <b>+ Add users</b>, type the exact Gmail address you'll connect, and click <b>Save</b>. Skip this and Google shows "Access blocked: Open Dialer has not completed the Google verification process" (Error 403: access_denied).</li>
-        <li><b>Create the OAuth client.</b> In the left menu open <b>Clients</b> → <b>Create client</b>. Application type: <b>Web application</b>. Name: <code>Open Dialer</code>. Under <b>Authorized redirect URIs</b> click <b>Add URI</b> and paste exactly <code>{callback}</code>. Click <b>Create</b>.</li>
+        <li><b>Create the OAuth client.</b> In the left menu open <b>Clients</b> → <b>Create client</b>. Application type: <b>Web application</b>. Name: <code>Open Dialer</code>. Under <b>Authorized redirect URIs</b> click <b>Add URI</b> and paste exactly <code>{guide.address}</code>. Click <b>Create</b>.</li>
         <li><b>Copy the keys.</b> Google shows a <b>Client ID</b> and <b>Client secret</b>. Copy both now (or download the JSON); the secret may only be shown once.</li>
         <li><b>Give them to Open Dialer.</b> A server admin pastes both into <b>Settings → Admin → Server → Gmail app</b> and saves. No restart needed. Then press <b>Connect Gmail</b> in Settings → Email.</li>
         <li><b>Allow access.</b> Pick the Gmail account you added as a test user. Google warns "Google hasn't verified this app": click <b>Continue</b>. Tick both permissions (send email, and read email so replies reach Unibox) and click <b>Continue</b>. You land back here with the Gmail tab marked <b>Connected</b>, and the email window's From line becomes a dropdown of your Gmail send-as addresses.</li>
@@ -6680,11 +6685,11 @@ function ResendSetupGuide({ saved }: { saved: boolean }) {
 // Settings → Roadmap: what's coming, from src/roadmap.ts.
 function Roadmap() {
   return (
-    <section className="settings-panel roadmap">
-      <header className="roadmap__intro"><div><h2>What's ahead</h2><p>A look at where Open Dialer is going, from the next improvements to ideas for later.</p></div><span className="roadmap__intro-icon" aria-hidden="true"><Workflow size={27} /></span></header>
-      {roadmap.map((group) => (
-        <section key={group.stage} className={`roadmap__group${group.stage === "Unibox" ? " roadmap__group--feature" : ""}`} aria-labelledby={`roadmap-${group.stage}`}>
-          <header><span className="roadmap__marker" aria-hidden="true" /><div><h3 id={`roadmap-${group.stage}`}>{group.stage}</h3><p>{group.note}</p></div></header>
+    <section className="roadmap" aria-label="Roadmap">
+      <header className="settings-panel roadmap__intro"><h2>Roadmap</h2><p>Improvements and ideas for Open Dialer. Plans may change as the app grows.</p></header>
+      {roadmap.map((group, index) => (
+        <section key={group.stage} className="settings-panel roadmap__group" aria-labelledby={`roadmap-${index}`}>
+          <header><h3 id={`roadmap-${index}`}>{group.stage}</h3><p>{group.note}</p></header>
           <ul>
             {group.items.map((item) => (
               <li key={item.title}>
@@ -6718,10 +6723,14 @@ function SetupChecklist({ state, onTour, local, onLocal, onRunSetup }: { state: 
           <b>{done}/{required.length}</b><small>required</small>
         </div>
       </header>
-      <label className="setup-local">
-        <input type="checkbox" checked={local} onChange={(event) => onLocal(event.target.checked)} />
-        <span><b>I'm running Open Dialer on this computer</b><small>Leave it unchecked if Open Dialer runs on a server. Saved in this browser; it changes the steps below.</small></span>
-      </label>
+      <fieldset className="setup-location">
+        <legend>Where does Open Dialer run?</legend>
+        <p>Choose the setup that matches your installation. Your choice is saved in this browser and updates the instructions.</p>
+        <div className="setup-location__choices">
+          <label className="setup-local"><input type="radio" name="setup-location" checked={local} onChange={() => onLocal(true)} /><span><b>On this computer</b><small>Open Dialer runs on your PC or Mac.</small></span></label>
+          <label className="setup-local"><input type="radio" name="setup-location" checked={!local} onChange={() => onLocal(false)} /><span><b>On a server</b><small>Open Dialer is hosted on a server or VPS.</small></span></label>
+        </div>
+      </fieldset>
       {local && (
         <details className="setup-local__more">
           <summary>What happens when my computer is off?</summary>
@@ -6968,7 +6977,7 @@ function SetupWizard({ state, local, onLocal, onRefresh, onClose }: { state: Sta
   // What "OK" (or Enter) does on each typed question.
   const submit = () => {
     if (busy) return;
-    if (step === "address") return void save(() => api("/api/admin/server/url", { method: "PUT", body: JSON.stringify({ publicUrl: typed }) }), nextAfter(step));
+    if (step === "address") return void save(async () => { await api("/api/admin/server/url", { method: "PUT", body: JSON.stringify({ publicUrl: typed }) }); setServer(await api<ServerInfo>("/api/admin/server")); }, nextAfter(step));
     if (step === "sid") { if (!/^AC[0-9a-f]{32}$/i.test(typed)) return setError("An Account SID starts with AC and has 34 characters."); draft.current.sid = typed; return go("token"); }
     if (step === "token") return void (async () => {
       setBusy(true); setError("");
@@ -7002,8 +7011,8 @@ function SetupWizard({ state, local, onLocal, onRefresh, onClose }: { state: Sta
   const questions: Record<WizardStep, { title: ReactNode; help?: ReactNode; body?: ReactNode; typed?: boolean; noLater?: boolean }> = {
     welcome: { title: <>Let's set up {state.workspace.name}.</>, help: "A few questions, one at a time. Each one takes a minute, and anything can wait until later.", body: <button type="button" className="primary-button wizard-ok" onClick={() => go(nextAfter("welcome"))} autoFocus>Start <ArrowRight size={18} aria-hidden="true" /></button>, noLater: true },
     where: { title: "Where is Open Dialer running?", help: "This changes a few of the steps. You can change it later in Settings → Setup.", noLater: true, body: <div className="wizard-choices">
-      {choice("On this computer", "Running on your own PC or Mac. Incoming calls work while this computer and its tunnel are on.", () => { onLocal(true); go(nextAfter("where")); })}
-      {choice("On a server", "Hosted online (Dokploy, a VPS…). Always on, reachable at its own web address.", () => { onLocal(false); go(nextAfter("where")); })}
+      {choice("On this computer", "Running on your own PC or Mac. Incoming calls work while this computer and its tunnel are on.", () => { onLocal(true); go(nextAfter("address")); })}
+      {choice("On a server", "Hosted online (Dokploy, a VPS…). Reachable at its own web address.", () => { onLocal(false); go(me.serverRole && server && !server.publicUrl ? "address" : nextAfter("address")); })}
     </div> },
     address: { title: "What's this server's web address?", help: "The address you type to open Open Dialer, like https://dialer.yourcompany.com. Sign-in links, incoming calls and Gmail use it.", body: input({ label: "Public address", placeholder: "https://dialer.yourcompany.com", type: "url", mono: true }), typed: true },
     twilio: { title: "Do you have a Twilio account?", help: <>Open Dialer calls and texts through your own Twilio account and phone number. You pay Twilio directly, usually a cent or two a minute.</>, body: <div className="wizard-choices">
@@ -7024,7 +7033,7 @@ function SetupWizard({ state, local, onLocal, onRefresh, onClose }: { state: Sta
       {choice("Connect Gmail", "Opens Google, then brings you back here.", connectGmail)}
     </div> },
     googleApp: me.serverRole
-      ? { title: "Gmail needs a Google app first.", help: <>Once per server: create an OAuth client in {link("https://console.cloud.google.com/", "Google Cloud")} (Settings → Email has the full steps), and add this as an Authorized redirect URI:<code className="wizard-code">{server?.redirect || `${window.location.origin}/api/gmail/callback`}</code></>, body: <button type="button" className="primary-button wizard-ok" onClick={() => go("googleId")}>I have the Client ID <ArrowRight size={18} aria-hidden="true" /></button> }
+      ? { title: "Gmail needs a Google app first.", help: <>Once per server: create an OAuth client in {link("https://console.cloud.google.com/", "Google Cloud")} (Settings → Email has the full steps), and add this as an Authorized redirect URI:<code className="wizard-code">{gmailCallbackForGuide(server?.redirect || `${window.location.origin}/api/gmail/callback`, window.location.origin).address}</code>{server && gmailCallbackForGuide(server.redirect, window.location.origin).needsPublicAddress && <> Your server is still configured with a local callback. Save <b>{window.location.origin}</b> as the public address in Settings → Admin → Server before connecting Gmail.</>}</>, body: <button type="button" className="primary-button wizard-ok" onClick={() => go("googleId")}>I have the Client ID <ArrowRight size={18} aria-hidden="true" /></button> }
       : { title: "Gmail isn't set up on this server yet.", help: "Your server admin adds a Google app once. After that, connect Gmail in Settings → Email.", body: <button type="button" className="primary-button wizard-ok" onClick={() => go(nextAfter("googleApp", "ai"))}>Continue <ArrowRight size={18} aria-hidden="true" /></button>, noLater: true },
     googleId: { title: "Paste the Google Client ID.", help: "It ends in .apps.googleusercontent.com.", body: input({ label: "Google Client ID", placeholder: "1234567890-abc.apps.googleusercontent.com", mono: true }), typed: true },
     googleSecret: { title: "And the Client secret.", help: "Stored encrypted for the whole server. Every company uses this app to connect its own Gmail.", body: input({ label: "Google Client secret", placeholder: "GOCSPX-…", type: "password", mono: true }), typed: true },
@@ -7486,7 +7495,7 @@ function Settings({
       </article>
           </section>
         ) : (
-          <SettingsPanel page={page} fullState={fullState} onOpenVoicemails={onOpenVoicemails} me={me} workspace={workspace} team={team} emailReady={emailReady} onSignOut={onSignOut} connection={connection} onNotice={onNotice} bookingUrl={bookingUrl} ai={ai} campaignSettings={campaignSettings} leads={leads} savedFields={fields} onRefresh={onRefresh} />
+          <SettingsPanel page={page} fullState={fullState} localSetup={localSetup} onOpenVoicemails={onOpenVoicemails} me={me} workspace={workspace} team={team} emailReady={emailReady} onSignOut={onSignOut} connection={connection} onNotice={onNotice} bookingUrl={bookingUrl} ai={ai} campaignSettings={campaignSettings} leads={leads} savedFields={fields} onRefresh={onRefresh} />
         )}
         </div>
       </div>
@@ -7543,7 +7552,7 @@ function IncomingSettings({ state, onRefresh, onNotice, incomingActive, onOpenCa
     finally { setBusy(false); }
   };
   return <section className="settings-panel"><span className="panel-kicker">Calling</span><h2>Incoming calls and texts</h2><p>Receive calls in this browser and texts in Unibox. See incoming and missed calls in Calls.</p>
-    <div className="incoming-preference"><div><b>Allow incoming calls</b><p>Your Open Dialer server and its public connection must stay online. Keep this browser open and listening to answer.</p></div><FeatureSwitch label="Allow incoming calls" checked={enabled} disabled={busy || incomingActive} onChange={(next) => void change(next)} /></div>
+    <div className="incoming-preference"><div><b>Allow incoming calls</b><p>{localSetup ? "Keep this computer and its tunnel running." : "Keep your Open Dialer server and its public connection online."} Keep this browser open and listening to answer.</p></div><FeatureSwitch label="Allow incoming calls" checked={enabled} disabled={busy || incomingActive} onChange={(next) => void change(next)} /></div>
     <IncomingSetup localSetup={localSetup} />{enabled && <button type="button" className="primary-button" onClick={onOpenCalls}>Go to Calls</button>}
     <div className="incoming-preference"><div><b>Incoming text messages</b><p>Configure the message webhook above to receive SMS in Unibox. Email receiving is not connected yet.</p></div></div>
   </section>;
@@ -7685,7 +7694,7 @@ function CostsSettings({ state }: { state: State }) {
 }
 
 // ---- Settings → Email ----
-function EmailSettings({ email, gmail, gmailConfigured, onRefresh, onNotice }: { email: State["email"]; gmail: State["gmail"]; gmailConfigured: boolean; onRefresh: () => Promise<unknown>; onNotice: (message: string) => void }) {
+function EmailSettings({ email, gmail, gmailConfigured, localSetup, onRefresh, onNotice }: { email: State["email"]; gmail: State["gmail"]; gmailConfigured: boolean; localSetup: boolean; onRefresh: () => Promise<unknown>; onNotice: (message: string) => void }) {
   const [key, setKey] = useState("");
   const [tab, setTab] = useState<"gmail" | "resend" | "outlook">(!gmail && (email?.saved || email?.envFallback) ? "resend" : "gmail");
   const [from, setFrom] = useState(email?.from || "");
@@ -7717,7 +7726,7 @@ function EmailSettings({ email, gmail, gmailConfigured, onRefresh, onNotice }: {
       </div>
       {tab === "gmail" && <div className="email-tab" role="tabpanel">
         <p>Connect Gmail to send lead emails from the account or an available send-as address. Everyone in this workspace can use the connected sender. Google will ask for permission to send and read email so replies to Open Dialer threads can appear in Unibox.</p>
-      {gmail ? <div className="settings-form"><p>Connected: {gmail.address}</p><label>Default sending address<select value={gmail.from} disabled={busy} onChange={(event) => void run(() => api("/api/gmail/sender", { method: "POST", body: JSON.stringify({ from: event.target.value }) }), "Gmail sender updated.")}>{gmail.aliases.map((alias) => <option key={alias.email} value={alias.email}>{alias.email}</option>)}</select></label><div className="settings-form-actions"><button type="button" className="quiet-button" disabled={busy} onClick={() => void run(() => api("/api/gmail/connection", { method: "DELETE" }), "Gmail disconnected.")}>Disconnect Gmail</button><button type="button" className="quiet-button" disabled={busy} onClick={() => void run(async () => { const result = await api<{ url: string }>("/api/gmail/start", { method: "POST" }); window.location.assign(result.url); }, "")}>Refresh addresses</button></div></div> : <div><button type="button" className="quiet-button" disabled={busy || !gmailConfigured} onClick={() => void run(async () => { const result = await api<{ url: string }>("/api/gmail/start", { method: "POST" }); window.location.assign(result.url); }, "")}>Connect Gmail</button><GmailSetupGuide configured={gmailConfigured} /></div>}
+      {gmail ? <div className="settings-form"><p>Connected: {gmail.address}</p><label>Default sending address<select value={gmail.from} disabled={busy} onChange={(event) => void run(() => api("/api/gmail/sender", { method: "POST", body: JSON.stringify({ from: event.target.value }) }), "Gmail sender updated.")}>{gmail.aliases.map((alias) => <option key={alias.email} value={alias.email}>{alias.email}</option>)}</select></label><div className="settings-form-actions"><button type="button" className="quiet-button" disabled={busy} onClick={() => void run(() => api("/api/gmail/connection", { method: "DELETE" }), "Gmail disconnected.")}>Disconnect Gmail</button><button type="button" className="quiet-button" disabled={busy} onClick={() => void run(async () => { const result = await api<{ url: string }>("/api/gmail/start", { method: "POST" }); window.location.assign(result.url); }, "")}>Refresh addresses</button></div></div> : <div><button type="button" className="quiet-button" disabled={busy || !gmailConfigured} onClick={() => void run(async () => { const result = await api<{ url: string }>("/api/gmail/start", { method: "POST" }); window.location.assign(result.url); }, "")}>Connect Gmail</button><GmailSetupGuide configured={gmailConfigured} localSetup={localSetup} /></div>}
       </div>}
       {tab === "resend" && <div className="email-tab" role="tabpanel">
         <p>Invites and password resets go out through your own Resend account, from your own domain. Lead emails use it too when Gmail isn't connected. <PriceTag text="Free to start" free /> {prices.resend.free}.</p>
@@ -7955,6 +7964,7 @@ function AccountCheck() {
 function SettingsPanel({
   page,
   fullState,
+  localSetup,
   onOpenVoicemails,
   me,
   workspace,
@@ -7971,6 +7981,7 @@ function SettingsPanel({
   onRefresh,
 }: {
   fullState: State;
+  localSetup: boolean;
   onOpenVoicemails: () => void;
   savedFields?: string[];
   ai: State["ai"];
@@ -8040,10 +8051,10 @@ function SettingsPanel({
   if (page === "transcription" || page === "sms") return <FeatureSettings page={page} state={fullState} onRefresh={onRefresh} onNotice={onNotice} />;
   if (page === "voicemail") return <section className="settings-panel"><span className="panel-kicker">Calling</span><h2>Voicemail drops</h2><p>Record and manage voicemail messages, then choose which recording to use for each campaign.</p><button type="button" className="quiet-button" onClick={onOpenVoicemails}>Manage voicemails</button></section>;
   if (page === "costs") return <CostsSettings state={fullState} />;
-  if (page === "email") return <EmailSettings email={fullState.email} gmail={fullState.gmail} gmailConfigured={Boolean(fullState.gmailConfigured)} onRefresh={onRefresh} onNotice={onNotice} />;
+  if (page === "email") return <EmailSettings email={fullState.email} gmail={fullState.gmail} gmailConfigured={Boolean(fullState.gmailConfigured)} localSetup={localSetup} onRefresh={onRefresh} onNotice={onNotice} />;
   if (page === "team") return <TeamSettings me={me} workspace={workspace} team={team} emailReady={emailReady} onRefresh={onRefresh} onNotice={onNotice} />;
   if (page === "companies") return <CompaniesSettings me={me} workspace={workspace} emailReady={emailReady} onNotice={onNotice} />;
-  if (page === "server") return <ServerSettings onNotice={onNotice} />;
+  if (page === "server") return <ServerSettings onNotice={onNotice} localSetup={localSetup} />;
   if (page === "admins") return <AdminsSettings me={me} onRefresh={onRefresh} onNotice={onNotice} />;
   if (page === "fields") {
     return (
@@ -8432,7 +8443,7 @@ function AdminsSettings({ me, onRefresh, onNotice }: { me: Member; onRefresh: ()
 // Settings that belong to the whole server, not one company: the address people reach it at, and the Google app
 // every company uses to connect Gmail. Saved here; values in .env are only the fallback.
 type ServerInfo = { publicUrl: string; publicUrlEnv: string; gmail: { clientId: string; saved: boolean; secretHint: string; env: boolean }; redirect: string };
-function ServerSettings({ onNotice }: { onNotice: (message: string) => void }) {
+function ServerSettings({ onNotice, localSetup }: { onNotice: (message: string) => void; localSetup: boolean }) {
   const [info, setInfo] = useState<ServerInfo | null>(null);
   const [address, setAddress] = useState("");
   const [clientId, setClientId] = useState("");
@@ -8448,6 +8459,7 @@ function ServerSettings({ onNotice }: { onNotice: (message: string) => void }) {
   };
   if (!info) return <section className="settings-panel admin-page"><p className="field-hint">Loading server settings…</p></section>;
   const askSecret = !info.gmail.saved || replacing;
+  const gmailGuide = gmailCallbackForGuide(info.redirect, window.location.origin);
   return (
     <section className="settings-panel admin-page">
       <span className="panel-kicker">Admin</span>
@@ -8475,9 +8487,10 @@ function ServerSettings({ onNotice }: { onNotice: (message: string) => void }) {
         </div>
         <p className="field-hint">One Google app for the whole server. Each company then presses Connect Gmail in Settings → Email to link its own inbox.</p>
         <label className="server-block__field">Redirect address<span className="field-hint">Paste this into Google Cloud under Authorized redirect URIs.</span>
+          {gmailGuide.needsPublicAddress && <span className="field-hint" role="alert">This server still uses a local callback. Save <b>{window.location.origin}</b> as the public address above before connecting Gmail.</span>}
           <span className="server-block__row">
-            <input value={info.redirect} readOnly aria-label="Redirect address" />
-            <button type="button" className="quiet-button" onClick={() => void navigator.clipboard.writeText(info.redirect).then(() => setCopied(true))}>{copied ? "Copied" : "Copy"}</button>
+            <input value={gmailGuide.address} readOnly aria-label="Redirect address" />
+            <button type="button" className="quiet-button" onClick={() => void navigator.clipboard.writeText(gmailGuide.address).then(() => setCopied(true))}>{copied ? "Copied" : "Copy"}</button>
           </span>
         </label>
         <label className="server-block__field">Client ID<input value={clientId} onChange={(event) => setClientId(event.target.value)} placeholder="1234567890-abc.apps.googleusercontent.com" autoComplete="off" spellCheck={false} required /></label>
@@ -8491,7 +8504,7 @@ function ServerSettings({ onNotice }: { onNotice: (message: string) => void }) {
           {info.gmail.saved && <button type="button" className="quiet-button" disabled={busy} onClick={() => { if (window.confirm(`Remove the saved Google app?${info.gmail.env ? " The one in .env takes over." : " Companies can't connect Gmail until a new one is added, and connected inboxes stop working."}`)) void run(() => api("/api/admin/server/gmail", { method: "DELETE" }), "Google app removed."); }}>Remove</button>}
           {replacing && <button type="button" className="text-link" onClick={() => { setReplacing(false); setSecret(""); }}>Keep the saved secret</button>}
         </div>
-        <GmailSetupGuide configured={info.gmail.saved || info.gmail.env} callback={info.redirect} />
+        <GmailSetupGuide configured={info.gmail.saved || info.gmail.env} localSetup={localSetup} callback={info.redirect} />
       </form>
 
       <div className="admin-add server-block is-locked" aria-disabled="true">
