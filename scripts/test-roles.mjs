@@ -28,6 +28,7 @@ people.fay = person("fay", "owner", { serverRole: "admin", admin: true });
 people.cal = person("cal", "caller");
 const accountsFile = join(dir, "data", "files", `${createHash("sha256").update("accounts").digest("hex")}.json`);
 writeFileSync(accountsFile, JSON.stringify({ users: Object.values(people), workspaces: [{ id: "workspace", name: "Northline" }] }));
+writeFileSync(join(dir, "data", "open-dialer.json"), JSON.stringify({ leads: [{ id: "private", assignedTo: "ann", name: "Private" }, { id: "cal-lead", assignedTo: "cal", name: "Cal lead" }], calls: [{ id: "private-call", leadId: "private" }], activity: [] }));
 
 const probe = createServer();
 await new Promise((done) => probe.listen(0, "127.0.0.1", done));
@@ -43,6 +44,21 @@ async function api(who, path, method = "GET", data) {
 }
 const patch = (who, target, data) => api(who, `/api/team/${target}`, "PATCH", data);
 const roleOf = (id) => JSON.parse(readFileSync(accountsFile, "utf8")).users.find((user) => user.id === id);
+async function sync(who, token) {
+  const response = await fetch(base + "/api/state", { headers: { cookie: cookies[who], "x-state-sync": "1", ...(token ? { "x-state-token": token } : {}) } });
+  assert.equal(response.status, 200);
+  return response.json();
+}
+function apply(base, update) {
+  if (update.full) return update.full;
+  const result = { ...base };
+  for (const key of update.removed) delete result[key];
+  for (const [key, operation, ...args] of update.changes) {
+    if (operation === "set") result[key] = args[0];
+    else { result[key] = [...result[key]]; result[key].splice(args[0], args[1], ...args[2]); }
+  }
+  return result;
+}
 
 try {
   for (let i = 0; i < 50; i++) { try { await api("x", "/api/session"); break; } catch (error) { if (i === 49) throw error; await new Promise((done) => setTimeout(done, 100)); } }
@@ -54,6 +70,11 @@ try {
   assert.equal((await api("ann", "/api/admin/companies")).status, 200, "the Owner sees Companies");
   assert.equal((await api("bob", "/api/admin/companies")).status, 403, "a plain manager doesn't");
   assert.equal((await api("bob", "/api/state")).body.me.serverRole, undefined);
+  const ownerSnapshot = await sync("ann");
+  const reused = await sync("cal", ownerSnapshot.token);
+  assert.ok(reused.full, "another user's token requires a fresh snapshot");
+  assert.deepEqual(reused.full.leads.map((lead) => lead.id), ["cal-lead"]);
+  assert.deepEqual(reused.full.calls, []);
 
   // A manager can't touch anyone who runs the server, including sending them a sign-in link.
   assert.equal((await patch("bob", "ann", { role: "caller" })).status, 403);
@@ -62,7 +83,14 @@ try {
   assert.equal((await api("bob", "/api/team/eve", "DELETE")).status, 403);
   assert.equal((await patch("bob", "cal", { role: "manager" })).status, 200, "managers still manage normal people");
   assert.equal(roleOf("cal").role, "owner", "manager is stored as owner");
+  const promoted = await sync("cal", reused.token);
+  const promotedState = apply(reused.full, promoted);
+  assert.equal(promotedState.leads.length, 2);
   assert.equal((await patch("bob", "cal", { role: "caller" })).status, 200);
+  const demoted = await sync("cal", promoted.token);
+  const demotedState = apply(promotedState, demoted);
+  assert.deepEqual(demotedState.leads.map((lead) => lead.id), ["cal-lead"]);
+  assert.deepEqual(demotedState.calls, []);
 
   // An admin can't change a sudo admin or the Owner; a sudo admin can change admins and other sudos, never the Owner.
   assert.equal((await patch("fay", "eve", { role: "caller" })).status, 403);

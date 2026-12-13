@@ -1127,6 +1127,9 @@ function App() {
   const [state, setState] = useState<State | null>(null);
   const stateRef = useRef<State | null>(state);
   stateRef.current = state;
+  const stateSync = useRef<{ token: string; snapshot: State } | null>(null);
+  const refreshQueue = useRef<Promise<unknown>>(Promise.resolve());
+  const sessionGeneration = useRef(0);
   const [pageActions, setPageActions] = useState<HTMLDivElement | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [pendingTextSid, setPendingTextSid] = useState<string | null>(null);
@@ -1252,21 +1255,44 @@ function App() {
     }
   }, [state, dndClock, alertsEnabled, doNotDisturb, dnd]);
 
-  const refresh = async () => {
+  const refresh = () => {
+    const generation = sessionGeneration.current;
+    const run = refreshQueue.current.then(async () => {
     try {
-      const next = await api<State>("/api/state").catch((error) => {
-        if (error instanceof ApiError && error.status === 401) setNeedsLogin(true);
+      if (generation !== sessionGeneration.current) return;
+      const baseline = stateSync.current;
+      const result = await api<{ token?: string; full?: State; changes?: [string, string, ...unknown[]][]; removed?: string[] } & Partial<State>>("/api/state", { signal: AbortSignal.timeout(30_000), headers: { "x-state-sync": "1", ...(baseline?.token ? { "x-state-token": baseline.token } : {}) } }).catch((error) => {
+        if (generation === sessionGeneration.current && error instanceof ApiError && error.status === 401) setNeedsLogin(true);
         throw error;
       });
+      if (generation !== sessionGeneration.current) return;
+      let next = result.full || (Array.isArray(result.leads) && Array.isArray(result.activity) ? result as State : undefined);
+      if (!next && baseline && Array.isArray(result.changes) && Array.isArray(result.removed)) {
+        const fields: Record<string, unknown> = { ...baseline.snapshot };
+        for (const key of result.removed) delete fields[key];
+        for (const [key, operation, ...args] of result.changes) {
+          if (operation === "set") fields[key] = args[0];
+          else if (operation === "splice" && Array.isArray(fields[key])) {
+            const items = [...fields[key] as unknown[]];
+            items.splice(args[0] as number, args[1] as number, ...(args[2] as unknown[]));
+            fields[key] = items;
+          } else throw new Error("The workspace update could not be read. Try again.");
+        }
+        next = fields as State;
+      }
+      if (!next) throw new Error("The workspace update could not be read. Try again.");
       if (!Array.isArray(next.leads) || !Array.isArray(next.activity)) {
         throw new Error("The Open Dialer v2 API is unavailable. Check that the service is running with node server.mjs.");
       }
+      stateSync.current = { token: result.token || "", snapshot: next };
       setState(next);
       setLoadError(null);
       setLoadDetails(null);
       setSelectedId((current) => current || next.leads[0]?.id || null);
       return next;
     } catch (error) {
+      if (generation !== sessionGeneration.current) return;
+      stateSync.current = null;
       setNotice(errorNotice(error, "Could not load the workspace."));
       setLoadDetails(error instanceof NetworkError ? error.details : null);
       setLoadError(
@@ -1275,6 +1301,9 @@ function App() {
           : "Could not load the workspace.",
       );
     }
+    });
+    refreshQueue.current = run;
+    return run;
   };
   const checkSession = () => {
     void api<Session>("/api/session")
@@ -1652,6 +1681,8 @@ function App() {
     }
   };
   const signOut = async () => {
+    sessionGeneration.current++;
+    stateSync.current = null;
     stopIncoming.current?.();
     if (phoneDevice) { phoneDevice.destroy(); phoneDevice = null; }
     setListening("off");

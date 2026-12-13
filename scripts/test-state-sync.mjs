@@ -1,0 +1,68 @@
+import assert from "node:assert/strict";
+import { copyFileSync, mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from "node:fs";
+import { createServer } from "node:net";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { spawn } from "node:child_process";
+
+const root = resolve(import.meta.dirname, "..");
+const dir = mkdtempSync(join(tmpdir(), "open-dialer-state-test-"));
+copyFileSync(join(root, "server.mjs"), join(dir, "server.mjs"));
+copyFileSync(join(root, "file-storage.mjs"), join(dir, "file-storage.mjs"));
+symlinkSync(join(root, "node_modules"), join(dir, "node_modules"), process.platform === "win32" ? "junction" : "dir");
+mkdirSync(join(dir, "data"));
+const probe = createServer();
+await new Promise((resolve) => probe.listen(0, "127.0.0.1", resolve));
+const port = probe.address().port;
+await new Promise((resolve) => probe.close(resolve));
+const server = spawn(process.execPath, ["server.mjs"], { cwd: dir, env: { ...process.env, PORT: String(port), DATABASE_URL: "", NODE_ENV: "development", OPEN_DIALER_ENCRYPTION_KEY: "state-test-only-not-a-production-key" }, stdio: "pipe" });
+const base = `http://127.0.0.1:${port}`;
+let cookie = "";
+async function request(path, options = {}) {
+  const response = await fetch(base + path, { ...options, headers: { "content-type": "application/json", cookie, ...options.headers } });
+  if (response.headers.get("set-cookie")) cookie = response.headers.get("set-cookie").split(";")[0];
+  assert.ok(response.ok, await response.clone().text());
+  if (response.status === 204) return { body: {}, size: 0 };
+  const text = await response.text();
+  return { body: JSON.parse(text), size: Buffer.byteLength(text) };
+}
+function apply(old, update) {
+  if (update.full) return update.full;
+  const result = { ...old };
+  for (const key of update.removed) delete result[key];
+  for (const [key, operation, ...args] of update.changes) {
+    if (operation === "set") result[key] = args[0];
+    else { result[key] = [...result[key]]; result[key].splice(args[0], args[1], ...args[2]); }
+  }
+  return result;
+}
+try {
+  for (let i = 0; i < 50; i++) { try { await request("/api/session"); break; } catch (error) { if (i === 49) throw error; await new Promise((resolve) => setTimeout(resolve, 100)); } }
+  await request("/api/setup", { method: "POST", body: JSON.stringify({ name: "Demo", email: "demo@example.test", company: "Demo", password: "demo-password-123" }) });
+  const calls = Array.from({ length: 10000 }, (_, id) => ({ id: `call_${id}`, leadId: "lead_test", outcome: "No answer", note: "Follow up next week" }));
+  const workspace = { leads: [{ id: "lead_test", name: "Test", campaigns: ["Demo"] }], calls, activity: [] };
+  const save = () => writeFileSync(join(dir, "data", "open-dialer.json"), JSON.stringify(workspace));
+  save();
+  const initial = await request("/api/state", { headers: { "x-state-sync": "1" } });
+  assert.equal(initial.body.full.calls.length, calls.length);
+  const unchanged = await request("/api/state", { headers: { "x-state-sync": "1", "x-state-token": initial.body.token } });
+  assert.ok(unchanged.size < initial.size / 100);
+  assert.deepEqual(apply(initial.body.full, unchanged.body), initial.body.full);
+  workspace.calls[5000].outcome = "Answered";
+  workspace.calls.unshift({ id: "new", leadId: "lead_test", outcome: "Missed" });
+  save();
+  const changed = await request("/api/state", { headers: { "x-state-sync": "1", "x-state-token": unchanged.body.token } });
+  const legacy = await request("/api/state");
+  assert.deepEqual(apply(initial.body.full, changed.body), legacy.body);
+  workspace.calls.splice(10, 2);
+  workspace.calls.reverse();
+  workspace.leads = [];
+  save();
+  const removed = await request("/api/state", { headers: { "x-state-sync": "1", "x-state-token": changed.body.token } });
+  const latest = await request("/api/state");
+  assert.deepEqual(apply(legacy.body, removed.body), latest.body);
+  const fallback = await request("/api/state", { headers: { "x-state-sync": "1", "x-state-token": "missing" } });
+  assert.deepEqual(fallback.body.full, latest.body);
+  console.log(`State sync: initial ${initial.size} bytes, unchanged ${unchanged.size} bytes, changed ${changed.size} bytes; full fallback matched.`);
+} finally { server.kill(); }
+
