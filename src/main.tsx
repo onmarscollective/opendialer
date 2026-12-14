@@ -6866,6 +6866,10 @@ function ResendSetupGuide({ saved }: { saved: boolean }) {
 
 function WhatsNew() {
   const releases = [
+    { version: "2.6.4", items: [{ title: "Updated Windows installer", detail: "The latest Windows installer includes the recent reliability improvements." }] },
+    { version: "2.6.3", items: [{ title: "Optional diagnostics", detail: "Servers can report limited workspace transfer errors to PostHog when configured." }] },
+    { version: "2.6.2", items: [{ title: "More reliable loading", detail: "Workspace data is compressed and interrupted transfers are retried." }] },
+    { version: "2.6.1", items: [{ title: "Connection diagnostics", detail: "More detail is available when workspace data cannot be loaded." }] },
     { version: "2.6.0", items: [{ title: "What's new", detail: "Find recent improvements and important upgrade information in Settings." }] },
     { version: "2.5.0", items: [{ title: "More reliable server coordination", detail: "Workspace changes and scheduled automations are coordinated across server processes. Messages with an uncertain delivery result are kept for review." }] },
     { version: "2.4.0", items: [{ title: "Automations recover after restarts", detail: "Waiting steps keep their progress. Managers can review uncertain message sends without automatically sending them again." }] },
