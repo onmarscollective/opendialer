@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.6.4
+
+- Update the Windows installer release and show recent reliability updates in Settings.
+- Keep the README release badge in sync with the latest GitHub release.
+
 ## 2.6.3
 
 - Add optional PostHog reporting for sanitized workspace transfer failures.

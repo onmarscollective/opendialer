@@ -9,7 +9,7 @@
 
 **A self-hosted, open-source calling CRM for sales teams.**
 
-[![Latest release](https://shieldcn.dev/badge/Release-1.2.0-f59e0b.svg?mode=dark)](https://github.com/yogabayusavira/open-dialer/releases/latest)
+[![Latest release](https://img.shields.io/github/v/release/yogabayusavira/open-dialer?label=release&color=f59e0b)](https://github.com/yogabayusavira/open-dialer/releases/latest)
 [![Installer build](https://shieldcn.dev/github/ci/yogabayusavira/open-dialer.svg?workflow=installer.yml&mode=dark)](https://github.com/yogabayusavira/open-dialer/actions/workflows/installer.yml)
 [![License](https://shieldcn.dev/github/license/yogabayusavira/open-dialer.svg?mode=dark)](NOTICE.md)
 <br>
