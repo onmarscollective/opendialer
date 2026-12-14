@@ -16,6 +16,9 @@ await new Promise((resolve) => probe.listen(0, "127.0.0.1", resolve));
 const port = probe.address().port;
 await new Promise((resolve) => probe.close(resolve));
 const server = spawn(process.execPath, ["server.mjs"], { cwd: dir, env: { ...process.env, PORT: String(port), DATABASE_URL: "", NODE_ENV: "development", OPEN_DIALER_ENCRYPTION_KEY: "state-test-only-not-a-production-key" }, stdio: "pipe" });
+let output = "";
+server.stdout.on("data", (chunk) => { output += chunk; });
+server.stderr.on("data", (chunk) => { output += chunk; });
 const base = `http://127.0.0.1:${port}`;
 let cookie = "";
 async function request(path, options = {}) {
@@ -44,6 +47,14 @@ try {
   const save = () => writeFileSync(join(dir, "data", "open-dialer.json"), JSON.stringify(workspace));
   save();
   const initial = await request("/api/state", { headers: { "x-state-sync": "1" } });
+  const diagnosticId = "01234567-89ab-4cde-8123-456789abcdef";
+  const diagnosticResponse = await fetch(base + "/api/state", { headers: { cookie, "x-state-request-id": diagnosticId } });
+  assert.equal(diagnosticResponse.headers.get("x-state-request-id"), diagnosticId);
+  assert.equal(Number(diagnosticResponse.headers.get("content-length")), Buffer.byteLength(await diagnosticResponse.text()));
+  await request("/api/diagnostics/state-failure", { method: "POST", body: JSON.stringify({ id: diagnosticId, phase: "body", status: 200, elapsed: 886, online: true, secret: "DO_NOT_LOG" }) });
+  assert.match(output, /\[state-client\].*phase=body/);
+  assert.match(output, /\[state-response\].*event=finish/);
+  assert.ok(!output.includes("DO_NOT_LOG"));
   assert.equal(initial.body.full.calls.length, calls.length);
   const unchanged = await request("/api/state", { headers: { "x-state-sync": "1", "x-state-token": initial.body.token } });
   assert.ok(unchanged.size < initial.size / 100);

@@ -1832,7 +1832,7 @@ createServer(async (req, res) => {
     // AI requests wait seconds on the provider, so they save through updateState instead of holding everyone's turn.
     const routingSetup = url.pathname === "/api/twilio/incoming-setup" && req.method === "POST";
     const connectionChange = url.pathname === "/api/twilio/connection" && ["POST", "DELETE"].includes(req.method);
-    const changes = url.pathname.startsWith("/api/") && req.method !== "GET" && !url.pathname.startsWith("/api/twilio/voice/") && !url.pathname.startsWith("/api/ai/") && url.pathname !== "/api/messages/refresh-sms-status" && !routingSetup;
+    const changes = url.pathname.startsWith("/api/") && req.method !== "GET" && !url.pathname.startsWith("/api/twilio/voice/") && !url.pathname.startsWith("/api/ai/") && url.pathname !== "/api/messages/refresh-sms-status" && url.pathname !== "/api/diagnostics/state-failure" && !routingSetup;
     const urlChange = url.pathname === "/api/admin/server/url" && req.method === "PUT";
     const handle = () => changes ? exclusive(() => route(req, res, url)) : route(req, res, url);
     await requestContext.run(store, () => store.ws && (routingSetup || connectionChange || urlChange) ? withRoutingLock(handle) : handle());
@@ -2171,6 +2171,12 @@ async function route(req, res, url) {
     }
     if (url.pathname.startsWith("/api/") && !currentUser())
       return json(res, 401, { error: "Sign in to access this workspace." });
+    if (url.pathname === "/api/diagnostics/state-failure" && req.method === "POST") {
+      const report = await getBody(req);
+      if (!/^[a-f0-9-]{36}$/.test(report.id || "") || !["fetch", "body"].includes(report.phase) || !Number.isFinite(report.elapsed) || report.elapsed < 0 || report.elapsed > 120000 || !Number.isInteger(report.status) || report.status < 0 || report.status > 599) return json(res, 400, { error: "Invalid diagnostic report." });
+      console.warn(`[state-client] id=${report.id} phase=${report.phase} status=${report.status} elapsed_ms=${Math.round(report.elapsed)} online=${report.online === true} at=${new Date().toISOString()}`);
+      return json(res, 204, {});
+    }
     const calendarBlob = () => scopedBlob(`calendar-user:${currentUser().id}`);
     if (url.pathname === "/api/calendar/start" && req.method === "POST") {
       const client = gmailClient();
@@ -2512,6 +2518,11 @@ async function route(req, res, url) {
       return json(res, 200, { assigned: changed });
     }
     if (url.pathname === "/api/state" && req.method === "GET") {
+      const diagnosticId = /^[a-f0-9-]{36}$/.test(req.headers["x-state-request-id"] || "") ? req.headers["x-state-request-id"] : randomBytes(16).toString("hex");
+      const started = Date.now();
+      res.setHeader("x-state-request-id", diagnosticId);
+      res.once("finish", () => console.info(`[state-response] id=${diagnosticId} event=finish status=${res.statusCode} bytes=${res.getHeader("content-length") || "unknown"} elapsed_ms=${Date.now() - started}`));
+      res.once("close", () => { if (!res.writableFinished) console.warn(`[state-response] id=${diagnosticId} event=aborted status=${res.statusCode} elapsed_ms=${Date.now() - started}`); });
       const accounts = await readAccounts();
       const me = currentUser();
       const state = await readState();
@@ -2525,7 +2536,11 @@ async function route(req, res, url) {
         acting: isActing() ? { id: currentWorkspace(), home: accounts.workspaces.find((item) => item.id === me.workspace)?.name || "your company" } : null,
         emailReady: emailReady(state),
       };
-      return json(res, 200, req.headers["x-state-sync"] === "1" ? stateResponse(payload, req.headers["x-state-token"]) : payload);
+      const result = req.headers["x-state-sync"] === "1" ? stateResponse(payload, req.headers["x-state-token"]) : payload;
+      const serialized = JSON.stringify(result);
+      res.setHeader("content-length", Buffer.byteLength(serialized));
+      res.writeHead(200, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" });
+      return res.end(serialized);
     }
     if (url.pathname === "/api/analytics/call-cost" && req.method === "GET") {
       if (!isOwner()) return json(res, 403, { error: "Only the workspace owner can view Twilio charges." });

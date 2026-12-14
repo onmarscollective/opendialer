@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.6.1
+
+- Add privacy-conscious diagnostics for interrupted workspace responses.
+
 ## 2.6.0
 
 - Add an in-app What's new page and server upgrade guidance.
