@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.6.6
+
+- Record the sidebar direction for the planned PS3-inspired theme.
+
 ## 2.6.5
 
 - Add a PS3-inspired animated theme to the in-app roadmap.
