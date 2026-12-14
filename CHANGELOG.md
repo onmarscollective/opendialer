@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.6.5
+
+- Add a PS3-inspired animated theme to the in-app roadmap.
+
 ## 2.6.4
 
 - Update the Windows installer release and show recent reliability updates in Settings.
