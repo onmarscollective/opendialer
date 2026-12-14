@@ -1,0 +1,22 @@
+import assert from "node:assert/strict";
+import { createPosthogDiagnostics } from "../posthog-diagnostics.mjs";
+
+const sent = [];
+const record = (url, options) => { sent.push({ url, ...options }); return Promise.resolve({ ok: true }); };
+const report = { id: "01234567-89ab-4cde-8123-456789abcdef", phase: "body", status: 200, elapsed: 886, online: true, secret: "NEVER_SEND", body: "private message" };
+createPosthogDiagnostics({ token: "phc_test123", send: record })(report);
+assert.equal(sent.length, 1);
+assert.equal(sent[0].url, "https://us.i.posthog.com/i/v0/e/");
+const event = JSON.parse(sent[0].body);
+assert.equal(event.event, "$exception");
+assert.equal(event.properties.request_id, report.id);
+assert.equal(event.properties.$process_person_profile, false);
+assert.equal(event.properties.$exception_list[0].type, "WorkspaceTransferError");
+assert.ok(!sent[0].body.includes("NEVER_SEND"));
+assert.ok(!sent[0].body.includes("private message"));
+createPosthogDiagnostics({ token: "phc_test123", host: "https://untrusted.example", send: record })(report);
+assert.equal(sent.length, 1, "invalid host must not receive the token");
+const limited = createPosthogDiagnostics({ token: "phc_test123", send: record });
+for (let i = 0; i < 30; i++) limited(report);
+assert.equal(sent.length, 21, "reports are rate limited");
+console.log("PostHog diagnostics: opt-in, allowlisted payload and host, and rate limit passed.");

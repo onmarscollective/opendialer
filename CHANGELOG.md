@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.6.3
+
+- Add optional PostHog reporting for sanitized workspace transfer failures.
+
 ## 2.6.2
 
 - Compress large workspace responses and retry interrupted downloads during startup and refresh.

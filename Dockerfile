@@ -15,5 +15,6 @@ RUN npm ci --omit=dev
 COPY --from=build /app/dist ./dist
 COPY --from=build /app/server.mjs ./server.mjs
 COPY --from=build /app/file-storage.mjs ./file-storage.mjs
+COPY --from=build /app/posthog-diagnostics.mjs ./posthog-diagnostics.mjs
 EXPOSE 3000
 CMD ["node", "server.mjs"]

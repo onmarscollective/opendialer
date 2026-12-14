@@ -11,6 +11,7 @@ const root = resolve(import.meta.dirname, "..");
 const dir = mkdtempSync(join(tmpdir(), "open-dialer-state-test-"));
 copyFileSync(join(root, "server.mjs"), join(dir, "server.mjs"));
 copyFileSync(join(root, "file-storage.mjs"), join(dir, "file-storage.mjs"));
+copyFileSync(join(root, "posthog-diagnostics.mjs"), join(dir, "posthog-diagnostics.mjs"));
 symlinkSync(join(root, "node_modules"), join(dir, "node_modules"), process.platform === "win32" ? "junction" : "dir");
 mkdirSync(join(dir, "data"));
 const probe = createServer();
