@@ -311,12 +311,38 @@ class ApiError extends Error {
 
 class NetworkError extends Error {
   readonly details: string;
-  constructor(path: string, method: string, elapsed: number, responseStatus?: number) {
+  constructor(path: string, method: string, elapsed: number, responseStatus?: number, requestId?: string) {
     const request = path === "/api/session" || path === "/api/state" ? path : "/api/…";
     super(`Couldn't reach Open Dialer (${method} ${request}). Check your connection or try again if the server is restarting.`);
     this.name = "NetworkError";
     this.details = [`Time: ${new Date().toISOString()}`, `Request: ${method} ${request}`, `Elapsed: ${elapsed} ms`, `Browser network: ${navigator.onLine ? "online" : "offline"}`, responseStatus === undefined ? "Result: No HTTP response was available to the browser." : `Result: HTTP ${responseStatus}; the response could not be fully read.`, "Possible causes include a network interruption, server restart, proxy or TLS issue. The browser does not reveal the exact cause."].join("\n");
+    if (requestId) this.details += `\nRequest ID: ${requestId}`;
   }
+}
+
+type StateFailureReport = { id: string; phase: "fetch" | "body"; elapsed: number; status: number; online: boolean };
+const stateFailureKey = "open-dialer-state-failures";
+let reportingStateFailure = false;
+function flushStateFailures() {
+  if (reportingStateFailure) return;
+  let reports: StateFailureReport[];
+  try { reports = JSON.parse(localStorage.getItem(stateFailureKey) || "[]"); if (!Array.isArray(reports)) return; } catch { return; }
+  if (!reports.length) return;
+  reportingStateFailure = true;
+  void fetch("/api/diagnostics/state-failure", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(reports[0]), signal: AbortSignal.timeout(5000) }).then((response) => {
+    if (!response.ok) return;
+    try {
+      const current = JSON.parse(localStorage.getItem(stateFailureKey) || "[]") as StateFailureReport[];
+      localStorage.setItem(stateFailureKey, JSON.stringify(current.filter((item) => item.id !== reports[0].id)));
+    } catch { /* Storage can be unavailable. */ }
+  }).catch(() => {}).finally(() => { reportingStateFailure = false; });
+}
+function rememberStateFailure(report: StateFailureReport) {
+  try {
+    const existing = JSON.parse(localStorage.getItem(stateFailureKey) || "[]");
+    localStorage.setItem(stateFailureKey, JSON.stringify([...(Array.isArray(existing) ? existing : []), report].slice(-10)));
+    flushStateFailures();
+  } catch { /* Diagnostics must never prevent use of the app. */ }
 }
 
 // The sidebar, in groups. Top: your day across everything. "campaign": the pages the campaign picker filters, with
@@ -341,6 +367,7 @@ const nav = [
 
 async function api<T>(path: string, options?: RequestInit): Promise<T> {
   const started = Date.now();
+  const stateRequestId = path === "/api/state" && (!options?.method || options.method === "GET") && typeof crypto.randomUUID === "function" ? crypto.randomUUID() : undefined;
   let response: Response;
   try { response = await fetch(path, {
     cache: "no-store",
@@ -348,10 +375,12 @@ async function api<T>(path: string, options?: RequestInit): Promise<T> {
     headers: {
       "content-type": "application/json",
       ...(options?.headers || {}),
+      ...(stateRequestId ? { "x-state-request-id": stateRequestId } : {}),
     },
   }); } catch (error) {
     if (error instanceof Error && error.name === "AbortError") throw error;
-    const failure = new NetworkError(path, options?.method || "GET", Date.now() - started);
+    if (stateRequestId) rememberStateFailure({ id: stateRequestId, phase: "fetch", elapsed: Math.min(Date.now() - started, 120000), status: 0, online: navigator.onLine });
+    const failure = new NetworkError(path, options?.method || "GET", Date.now() - started, undefined, stateRequestId);
     console.error(`[Open Dialer] ${failure.message}\n${failure.details}`);
     throw failure;
   }
@@ -362,10 +391,12 @@ async function api<T>(path: string, options?: RequestInit): Promise<T> {
   try { body = response.status === 204 ? {} : await response.json(); }
   catch (error) {
     if (!(error instanceof TypeError)) throw error;
-    const failure = new NetworkError(path, options?.method || "GET", Date.now() - started, response.status);
+    if (stateRequestId) rememberStateFailure({ id: stateRequestId, phase: "body", elapsed: Math.min(Date.now() - started, 120000), status: response.status, online: navigator.onLine });
+    const failure = new NetworkError(path, options?.method || "GET", Date.now() - started, response.status, stateRequestId);
     console.error(`[Open Dialer] ${failure.message}\n${failure.details}`);
     throw failure;
   }
+  if (response.ok && (path === "/api/session" || path === "/api/state")) flushStateFailures();
   if (!response.ok) {
     const message = body.error || "Something went wrong.";
     console.error(`[Open Dialer] ${options?.method || "GET"} ${path} failed (${response.status}): ${message}`);
