@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.6.2
+
+- Compress large workspace responses and retry interrupted downloads during startup and refresh.
+
 ## 2.6.1
 
 - Add privacy-conscious diagnostics for interrupted workspace responses.

@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { copyFileSync, mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
+import { get } from "node:http";
+import { gunzipSync } from "node:zlib";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { spawn } from "node:child_process";
@@ -48,9 +50,23 @@ try {
   save();
   const initial = await request("/api/state", { headers: { "x-state-sync": "1" } });
   const diagnosticId = "01234567-89ab-4cde-8123-456789abcdef";
-  const diagnosticResponse = await fetch(base + "/api/state", { headers: { cookie, "x-state-request-id": diagnosticId } });
+  const diagnosticResponse = await fetch(base + "/api/state", { headers: { cookie, "x-state-request-id": diagnosticId, "accept-encoding": "identity" } });
   assert.equal(diagnosticResponse.headers.get("x-state-request-id"), diagnosticId);
   assert.equal(Number(diagnosticResponse.headers.get("content-length")), Buffer.byteLength(await diagnosticResponse.text()));
+  const compressed = await new Promise((resolve, reject) => {
+    get(base + "/api/state", { headers: { cookie, "accept-encoding": "gzip" } }, (response) => {
+      const chunks = []; response.on("data", (chunk) => chunks.push(chunk));
+      response.on("end", () => resolve({ headers: response.headers, body: Buffer.concat(chunks) }));
+      response.on("error", reject);
+    }).on("error", reject);
+  });
+  assert.equal(compressed.headers["content-encoding"], "gzip");
+  assert.equal(Number(compressed.headers["content-length"]), compressed.body.length);
+  assert.deepEqual(JSON.parse(gunzipSync(compressed.body)), (await request("/api/state", { headers: { "accept-encoding": "identity" } })).body);
+  assert.ok(compressed.body.length < initial.size / 2, "large state response should shrink significantly");
+  const noGzip = await fetch(base + "/api/state", { headers: { cookie, "accept-encoding": "gzip;q=0" } });
+  assert.equal(noGzip.headers.get("content-encoding"), null);
+  await noGzip.arrayBuffer();
   await request("/api/diagnostics/state-failure", { method: "POST", body: JSON.stringify({ id: diagnosticId, phase: "body", status: 200, elapsed: 886, online: true, secret: "DO_NOT_LOG" }) });
   assert.match(output, /\[state-client\].*phase=body/);
   assert.match(output, /\[state-response\].*event=finish/);

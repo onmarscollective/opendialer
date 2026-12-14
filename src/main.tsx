@@ -366,6 +366,18 @@ const nav = [
 ] as const;
 
 async function api<T>(path: string, options?: RequestInit): Promise<T> {
+  const retryStateRead = path === "/api/state" && (!options?.method || options.method === "GET");
+  for (let attempt = 0; ; attempt++) {
+    try { return await apiOnce<T>(path, options); }
+    catch (error) {
+      if (!retryStateRead || !(error instanceof NetworkError) || attempt >= 2 || options?.signal?.aborted) throw error;
+      await new Promise((resolve) => setTimeout(resolve, 500 * (attempt + 1)));
+      if (options?.signal?.aborted) throw error;
+    }
+  }
+}
+
+async function apiOnce<T>(path: string, options?: RequestInit): Promise<T> {
   const started = Date.now();
   const stateRequestId = path === "/api/state" && (!options?.method || options.method === "GET") && typeof crypto.randomUUID === "function" ? crypto.randomUUID() : undefined;
   let response: Response;
