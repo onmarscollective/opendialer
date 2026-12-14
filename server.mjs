@@ -17,11 +17,14 @@ import {
 } from "node:fs";
 import { setTimeout as delay } from "node:timers/promises";
 import { createServer } from "node:http";
+import { gzip } from "node:zlib";
+import { promisify } from "node:util";
 import { extname, join, normalize } from "node:path";
 import pg from "pg";
 import { readJsonFile, writeJsonFile } from "./file-storage.mjs";
 
 const port = Number(process.env.PORT || 3000);
+const gzipAsync = promisify(gzip);
 const root = process.cwd();
 const storeDir = join(root, "data");
 const storePath = join(storeDir, "open-dialer.json");
@@ -2538,9 +2541,15 @@ async function route(req, res, url) {
       };
       const result = req.headers["x-state-sync"] === "1" ? stateResponse(payload, req.headers["x-state-token"]) : payload;
       const serialized = JSON.stringify(result);
-      res.setHeader("content-length", Buffer.byteLength(serialized));
+      const gzipEntry = String(req.headers["accept-encoding"] || "").split(",").map((part) => part.trim()).find((part) => /^gzip(?:\s*;|$)/i.test(part));
+      const gzipQuality = gzipEntry?.match(/;\s*q\s*=\s*([\d.]+)/i);
+      const acceptsGzip = Boolean(gzipEntry) && (!gzipQuality || Number(gzipQuality[1]) > 0);
+      const body = acceptsGzip && Buffer.byteLength(serialized) >= 1024 ? await gzipAsync(serialized) : Buffer.from(serialized);
+      res.setHeader("vary", "Accept-Encoding");
+      if (acceptsGzip && Buffer.byteLength(serialized) >= 1024) res.setHeader("content-encoding", "gzip");
+      res.setHeader("content-length", body.length);
       res.writeHead(200, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" });
-      return res.end(serialized);
+      return res.end(body);
     }
     if (url.pathname === "/api/analytics/call-cost" && req.method === "GET") {
       if (!isOwner()) return json(res, 403, { error: "Only the workspace owner can view Twilio charges." });
