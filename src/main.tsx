@@ -266,7 +266,7 @@ type SettingsArea = "general" | "account" | "admin";
 // Which pages each Settings tab can show, for reading /settings/<tab>/<page> from the address.
 const settingsPages: Record<SettingsArea, SettingsPage[]> = {
   general: ["setup", "roadmap", "costs", "audio", "numbers", "incoming", "transcription", "sms", "voicemail", "booking", "ai", "email", "team", "fields", "logs"],
-  account: ["setup", "roadmap", "audio", "profile", "appearance", "logs", "privacy", "about"],
+  account: ["setup", "roadmap", "audio", "profile", "appearance", "logs", "privacy", "about", "whats-new"],
   admin: ["companies", "admins", "server"],
 };
 function settingsFromPath(me: { role: string; serverRole?: string }): { area: SettingsArea; page: SettingsPage } | null {
@@ -276,6 +276,7 @@ function settingsFromPath(me: { role: string; serverRole?: string }): { area: Se
   return { area, page };
 }
 type SettingsPage =
+  | "whats-new"
   | "audio"
   | "incoming"
   | "transcription"
@@ -6820,6 +6821,26 @@ function ResendSetupGuide({ saved }: { saved: boolean }) {
   );
 }
 
+function WhatsNew() {
+  const releases = [
+    { version: "2.6.0", items: [{ title: "What's new", detail: "Find recent improvements and important upgrade information in Settings." }] },
+    { version: "2.5.0", items: [{ title: "More reliable server coordination", detail: "Workspace changes and scheduled automations are coordinated across server processes. Messages with an uncertain delivery result are kept for review." }] },
+    { version: "2.4.0", items: [{ title: "Automations recover after restarts", detail: "Waiting steps keep their progress. Managers can review uncertain message sends without automatically sending them again." }] },
+    { version: "2.3.0", items: [{ title: "More efficient updates", detail: "After the initial load, workspace refreshes transfer changes instead of the full workspace." }, { title: "Safer storage and routing checks", detail: "Unreadable local data is protected from being overwritten, and Twilio routing checks no longer hold up unrelated saves." }] },
+  ];
+  return (
+    <section className="roadmap" aria-label="What's new">
+      <header className="settings-panel roadmap__intro"><h2>What's new</h2><p>Recent improvements to Open Dialer. Your installed version is {__APP_VERSION__}.</p></header>
+      {releases.map((release) => (
+        <section key={release.version} className="settings-panel roadmap__group" aria-labelledby={`release-${release.version}`}>
+          <header><h3 id={`release-${release.version}`}>Version {release.version}</h3></header>
+          <ul>{release.items.map((item) => <li key={item.title}><b>{item.title}</b><small>{item.detail}</small></li>)}</ul>
+        </section>
+      ))}
+    </section>
+  );
+}
+
 // Settings → Roadmap: what's coming, from src/roadmap.ts.
 function Roadmap() {
   return (
@@ -7408,7 +7429,7 @@ function Settings({
     ],
     account: [
       ...(owner ? [] : [{ title: "Getting started", items: [{ id: "setup" as const, label: "Setup", icon: BadgeCheck }, { id: "roadmap" as const, label: "Roadmap", icon: Workflow }] }]),
-      { title: "Account", items: [...(owner ? [] : [{ id: "audio" as const, label: "Audio", icon: Volume2 }]), { id: "profile", label: "Profile", icon: UserRound }, { id: "appearance", label: "Appearance", icon: appearance === "dark" ? Moon : Sun }, ...(owner ? [] : [{ id: "logs" as const, label: "Logs", icon: ClipboardList }]), { id: "privacy", label: "Privacy", icon: ShieldCheck }, { id: "about", label: "About", icon: BadgeCheck }] },
+      { title: "Account", items: [...(owner ? [] : [{ id: "audio" as const, label: "Audio", icon: Volume2 }]), { id: "profile", label: "Profile", icon: UserRound }, { id: "appearance", label: "Appearance", icon: appearance === "dark" ? Moon : Sun }, ...(owner ? [] : [{ id: "logs" as const, label: "Logs", icon: ClipboardList }]), { id: "privacy", label: "Privacy", icon: ShieldCheck }, { id: "whats-new", label: "What's new", icon: Sparkles }, { id: "about", label: "About", icon: BadgeCheck }] },
     ],
     // Only for people who run this server (any server role), whatever their role in their own company.
     admin: [{ title: "Admin", items: [{ id: "companies", label: "Companies", icon: Building2 }, { id: "admins", label: "Admins", icon: ShieldCheck }, { id: "server", label: "Server", icon: Globe }] }],
@@ -7435,7 +7456,7 @@ function Settings({
           ))}
         </aside>
         <div className="settings-content">
-        {page === "audio" ? <AudioSettings /> : page === "setup" ? <SetupChecklist state={fullState} onTour={onTour} local={localSetup} onLocal={onLocalSetup} onRunSetup={owner ? onRunSetup : undefined} /> : page === "incoming" ? <IncomingSettings listening={listening} onOpenCalls={onOpenCalls} localSetup={localSetup} /> : page === "roadmap" ? <Roadmap /> : page === "appearance" ? (
+        {page === "whats-new" ? <WhatsNew /> : page === "audio" ? <AudioSettings /> : page === "setup" ? <SetupChecklist state={fullState} onTour={onTour} local={localSetup} onLocal={onLocalSetup} onRunSetup={owner ? onRunSetup : undefined} /> : page === "incoming" ? <IncomingSettings listening={listening} onOpenCalls={onOpenCalls} localSetup={localSetup} /> : page === "roadmap" ? <Roadmap /> : page === "appearance" ? (
           <section className="settings-panel appearance-page">
             <span className="panel-kicker">Account</span>
             <div className="appearance-heading">
@@ -8596,6 +8617,11 @@ function ServerSettings({ onNotice, localSetup }: { onNotice: (message: string) 
           <p>Settings for this whole Open Dialer, shared by every company. Changes apply right away, no restart.</p>
         </div>
       </header>
+
+      <section className="admin-add server-block" aria-labelledby="server-upgrade-heading">
+        <h3 id="server-upgrade-heading">Upgrading from before 2.5.0</h3>
+        <p className="field-hint">Stop all older Open Dialer processes before starting version 2.5.0 or later. Older versions cannot coordinate workspace updates with the new server.</p>
+      </section>
 
       <form className="admin-add server-block" onSubmit={(event) => { event.preventDefault(); void run(() => api("/api/admin/server/url", { method: "PUT", body: JSON.stringify({ publicUrl: address }) }), address.trim() ? "Public address saved. Twilio's incoming addresses update within a minute." : "Public address cleared."); }}>
         <h3>Public address</h3>
