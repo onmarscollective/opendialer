@@ -25,6 +25,9 @@ import { readJsonFile, writeJsonFile } from "./file-storage.mjs";
 
 const port = Number(process.env.PORT || 3000);
 const gzipAsync = promisify(gzip);
+const reportToPosthog = process.env.POSTHOG_PROJECT_TOKEN
+  ? (await import("./posthog-diagnostics.mjs")).createPosthogDiagnostics({ token: process.env.POSTHOG_PROJECT_TOKEN, host: process.env.POSTHOG_HOST || "https://us.i.posthog.com" })
+  : () => {};
 const root = process.cwd();
 const storeDir = join(root, "data");
 const storePath = join(storeDir, "open-dialer.json");
@@ -2178,6 +2181,7 @@ async function route(req, res, url) {
       const report = await getBody(req);
       if (!/^[a-f0-9-]{36}$/.test(report.id || "") || !["fetch", "body"].includes(report.phase) || !Number.isFinite(report.elapsed) || report.elapsed < 0 || report.elapsed > 120000 || !Number.isInteger(report.status) || report.status < 0 || report.status > 599) return json(res, 400, { error: "Invalid diagnostic report." });
       console.warn(`[state-client] id=${report.id} phase=${report.phase} status=${report.status} elapsed_ms=${Math.round(report.elapsed)} online=${report.online === true} at=${new Date().toISOString()}`);
+      reportToPosthog(report);
       return json(res, 204, {});
     }
     const calendarBlob = () => scopedBlob(`calendar-user:${currentUser().id}`);

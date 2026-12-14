@@ -246,6 +246,10 @@ Steps:
      `node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"` and never change it afterwards.
    - Optional: `OPEN_DIALER_PUBLIC_URL`, the app's HTTPS address, like `https://dialer.yourcompany.com`. Twilio and
      email links use it. You can leave it out and enter it in the setup wizard or Settings → Admin → Server instead.
+   - Optional: `POSTHOG_PROJECT_TOKEN` enables reporting of workspace transfer failures to PostHog. Set `POSTHOG_HOST`
+     to `https://us.i.posthog.com` (default) or `https://eu.i.posthog.com` for your project. Reports contain a request ID,
+     failure phase, status, elapsed time and browser online state; they exclude workspace and message contents. Reports are
+     sent after the browser can reach the server again. No session replay or general analytics is enabled.
 3. Point your domain at it and deploy. The app creates its database table on first start.
 4. Open the address and create your account. Pick **On a server** in the setup wizard; it asks for the public
    address, then Twilio, email and AI.
