@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.6.0
+
+- Add an in-app What's new page and server upgrade guidance.
+
 ## 2.5.0
 
 - Coordinate workspace writes and waiting automation runs across server processes, while preserving uncertain deliveries for review.
