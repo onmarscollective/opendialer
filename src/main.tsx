@@ -261,10 +261,10 @@ const themes = [
   { value: "dark", label: "Dark", icon: Moon, shot: "/appearance-dark.webp", note: "Dark surfaces with a purple accent. Easy on the eyes through long calling sessions." },
   { value: "cubes", label: "Cubes", icon: Grid3x3, shot: "/appearance-cubes.webp", note: "Light pages over white cubes, blue accents and a cube-lit sidebar." },
   { value: "wave", label: "Wave", icon: Waves, shot: "/appearance-wave.svg", note: "Deep green with gently flowing waves and silver accents." },
-  { value: "matrix", label: "Hacker", icon: Binary, shot: "/appearance-matrix.webp", note: "Dark and green, with 0s and 1s rising behind the app and through the logo." },
+  { value: "matrix", label: "Binary", icon: Binary, shot: "/appearance-matrix.webp", note: "Dark and green, with 0s and 1s rising behind the app and through the logo." },
 ] as const;
-// Easter egg: only offered in Settings → Appearance, never by the sidebar button. Hacker, plus a visitor now and then.
-const settingsThemes = [...themes, { value: "hacker", label: "Hacker", icon: Binary, shot: "/appearance-matrix.webp", note: "Dark and green, with 0s and 1s rising behind the app. Keep watching." }] as const;
+// Keep the stored value for the easter egg so existing selections still work.
+const settingsThemes = [...themes, { value: "hacker", label: "Binary", icon: Binary, shot: "/appearance-matrix.webp", note: "Dark and green, with 0s and 1s rising behind the app. Keep watching." }] as const;
 type CallingRegion = { campaign: string; kind: "state" | "zone"; value: string };
 type SettingsArea = "general" | "account" | "admin";
 // Which pages each Settings tab can show, for reading /settings/<tab>/<page> from the address.
@@ -6871,6 +6871,7 @@ function ResendSetupGuide({ saved }: { saved: boolean }) {
 
 function WhatsNew() {
   const releases = [
+    { version: "2.7.2", items: [{ title: "Animated Wave logo", detail: "The Wave theme now brings flowing waves into the Open Dialer logo. The Hacker theme is now called Binary." }] },
     { version: "2.7.1", items: [{ title: "Softer Liquid Glass sidebar", detail: "The sidebar has a more consistent, subtle edge across themes." }] },
     { version: "2.7.0", items: [{ title: "Wave theme", detail: "Choose the console-inspired Wave theme for a deep green workspace with gently moving waves. It works with Liquid Glass and respects reduced-motion settings." }] },
     { version: "2.6.4", items: [{ title: "Updated Windows installer", detail: "The latest Windows installer includes the recent reliability improvements." }] },

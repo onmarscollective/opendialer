@@ -23,6 +23,18 @@ html[data-appearance="wave"] {
 html[data-appearance="wave"] body { background: var(--color-canvas); }
 html[data-appearance="wave"] .app-shell { position: relative; z-index: 0; background: transparent; }
 html[data-appearance="wave"] .brand-logo { background-image: url("/logo-blue.png"); filter: hue-rotate(-35deg); }
+@supports ((mask: url("/logo-matrix-mask.png")) or (-webkit-mask: url("/logo-matrix-mask.png"))) {
+  html[data-appearance="wave"] .brand-logo { position: relative; background-image: url("/logo-matrix-base.png"); filter: none; }
+  html[data-appearance="wave"] .brand-logo::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background: #69b9a7 url("/logo-wave-pattern.svg") 0 0 / 160px 48px repeat;
+    -webkit-mask: url("/logo-matrix-mask.png") left center / contain no-repeat;
+    mask: url("/logo-matrix-mask.png") left center / contain no-repeat;
+    animation: wave-logo-flow 10s linear infinite;
+  }
+}
 html[data-appearance="wave"] .sidebar { background: var(--color-sidebar); }
 html[data-appearance="wave"] .sidebar .nav-item--active {
   background: linear-gradient(115deg, rgb(220 240 255 / 18%), rgb(140 190 239 / 10%));
@@ -55,7 +67,8 @@ html[data-appearance="wave"] .sidebar .nav-item:not(.nav-item--active):is(:hover
   animation: wave-particles 14s ease-in-out infinite alternate;
 }
 @keyframes wave-flow { from { transform: translate3d(0, 0, 0); } to { transform: translate3d(-50%, 0, 0); } }
+@keyframes wave-logo-flow { to { background-position: -160px 0; } }
 @keyframes wave-particles { from { opacity: .2; transform: translateY(0); } to { opacity: .48; transform: translateY(-10px); } }
 @media (prefers-reduced-motion: reduce) {
-  .wave-background__ribbons, .wave-background__particles { animation: none; }
+  .wave-background__ribbons, .wave-background__particles, html[data-appearance="wave"] .brand-logo::after { animation: none; }
 }

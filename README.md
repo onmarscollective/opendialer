@@ -54,7 +54,7 @@ Optional paid services and their costs are listed in Settings.
   admins add, open and manage every company from Settings → Admin (see [Roles and Admin settings](#roles-and-admin-settings)).
 - **Guided setup:** after you create your account, a one-question-at-a-time wizard connects Twilio, email, Gmail and
   AI. Skip any step and finish it later in Settings.
-- **Themes:** Light (default), Dark, Cubes, Wave and Hacker, switchable from the sidebar. Wave brings a gently moving, green console-inspired background; it respects reduced-motion settings. Optional Liquid Glass and custom WebP wallpapers are available in Settings → Appearance on each device.
+- **Themes:** Light (default), Dark, Cubes, Wave and Binary, switchable from the sidebar. Wave brings a gently moving, green console-inspired background; it respects reduced-motion settings. Optional Liquid Glass and custom WebP wallpapers are available in Settings → Appearance on each device.
 
 Incoming calls are enabled by default for new settings; a manager can switch them off in Settings → Incoming calls and texts.
 Choose **Connect calls and texts** there to configure Twilio's incoming webhooks.
@@ -109,12 +109,12 @@ Light is the default. Switch themes or toggle Liquid Glass from the sidebar. In 
   <tr>
     <td width="33%"><img src="docs/screenshots/theme-dark.jpg" alt="The dashboard in Dark theme"><br><sub>Dark</sub></td>
     <td width="33%"><img src="docs/screenshots/theme-cubes.jpg" alt="The dashboard in Cubes theme"><br><sub>Cubes</sub></td>
-    <td width="33%"><img src="docs/screenshots/theme-hacker.jpg" alt="The dashboard in Hacker theme"><br><sub>Hacker</sub></td>
+    <td width="33%"><img src="docs/screenshots/theme-hacker.jpg" alt="The dashboard in Binary theme"><br><sub>Binary</sub></td>
   </tr>
   <tr>
     <td width="33%"><img src="docs/screenshots/theme-dark-glass.jpg" alt="The dashboard in Dark Liquid Glass"><br><sub>Dark · Liquid Glass</sub></td>
     <td width="33%"><img src="docs/screenshots/theme-cubes-glass.jpg" alt="The dashboard in Cubes Liquid Glass"><br><sub>Cubes · Liquid Glass</sub></td>
-    <td width="33%"><img src="docs/screenshots/theme-hacker-glass.jpg" alt="The dashboard in Hacker Liquid Glass"><br><sub>Hacker · Liquid Glass</sub></td>
+    <td width="33%"><img src="docs/screenshots/theme-hacker-glass.jpg" alt="The dashboard in Binary Liquid Glass"><br><sub>Binary · Liquid Glass</sub></td>
   </tr>
 </table>
 
