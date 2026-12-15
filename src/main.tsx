@@ -14,7 +14,6 @@ import {
   Activity,
   BadgeCheck,
   Bell,
-  BellOff,
   CalendarClock,
   Check,
   ChevronLeft,
@@ -1877,13 +1876,13 @@ function App() {
     setWizard("closed");
     if (state.workspace.setupSeen === false) void api("/api/workspace", { method: "PATCH", body: JSON.stringify({ setupSeen: true }) }).then(refresh, () => undefined);
   };
+  const dndControls = <div className="sidebar-dnd" role="group" aria-label="Do Not Disturb controls"><button type="button" className="sidebar-inbox-alerts" aria-label={`Do not disturb ${doNotDisturb ? "on" : "off"}`} aria-pressed={doNotDisturb} title={`Do not disturb ${doNotDisturb ? "on" : "off"} · Click to ${doNotDisturb ? "turn off" : "turn on"}`} onClick={toggleInboxAlerts}><Moon size={30} fill={doNotDisturb ? "currentColor" : "none"} aria-hidden="true" /></button><button type="button" className="sidebar-dnd__settings" aria-label="Do Not Disturb settings" title="Do Not Disturb settings" onClick={() => setDndSettingsOpen(true)}><SlidersHorizontal size={14} /></button></div>;
   return (
     <main className="app-shell">
       {!wallpaper && (appearance === "matrix" || appearance === "hacker") && <MatrixRain />}
       {!wallpaper && appearance === "wave" && <WaveBackground />}
       {appearance === "hacker" && <HackerVisitor />}
       {showWizard && <SetupWizard state={state} local={localSetup} onLocal={changeLocalSetup} onRefresh={refresh} onClose={closeWizard} />}
-      <div className="sidebar-dnd" aria-label="Do Not Disturb controls"><button type="button" className="sidebar-inbox-alerts" aria-label={`Do not disturb ${doNotDisturb ? "on" : "off"}`} aria-pressed={doNotDisturb} title={`Do not disturb ${doNotDisturb ? "on" : "off"} · Click to ${doNotDisturb ? "turn off" : "turn on"}`} onClick={toggleInboxAlerts}>{doNotDisturb ? <BellOff size={19} /> : <Bell size={19} />}</button><button type="button" className="sidebar-dnd__settings" aria-label="Do Not Disturb settings" title="Do Not Disturb settings" onClick={() => setDndSettingsOpen(true)}><SlidersHorizontal size={13} /></button></div>
       <aside className="sidebar">
         <Brand />
         <div className="workspace-label">Workspace</div>
@@ -1939,7 +1938,8 @@ function App() {
             <button type="button" className="text-link" onClick={() => void switchCompany(null).catch((error) => setNotice(errorNotice(error, "Couldn't go back.")))}>Back to {state.acting.home}</button>
           </div>
         )}
-        {screen !== "calls" && screen !== "queue" && <header className="topbar page-enter" key={`header-${screen}`}>
+        {screen === "queue" && <div className="dialer-dnd-anchor">{dndControls}</div>}
+        {screen !== "calls" && screen !== "queue" && <PageHeadingRow controls={dndControls} allowOutside={screen !== "pipeline"} key={`header-${screen}`}><header className="topbar page-enter">
           <div>
             <h1>
               {({ home: "My Dashboard", followups: "My Tasks", queue: "Dialer", scripts: "Campaign Scripts", leads: "Lead List", pipeline: "Deals & Pipeline", analytics: "Campaign Analytics", campaigns: "All Campaigns", automations: "AI & Automations", voicemails: "Voicemails Vault", settings: "Settings", activity: "Logs" } as Partial<Record<Screen, string>>)[screen] || nav.find((item) => item.key === screen)?.label}
@@ -1957,7 +1957,7 @@ function App() {
             {screen === "followups" && <button className="primary-button" onClick={() => setTaskDialog({})}><Plus size={18} /> Add task</button>}
             {screen === "scripts" && singleCampaign && !allPicked && <button className="primary-button" onClick={() => editCampaign(singleCampaign, "script", "new")}><Plus size={18} /> New script</button>}
           </div>
-        </header>}
+        </header></PageHeadingRow>}
         {activeCall && (
           <InCallBar
             scriptOpen={scriptOpen} transcriptOpen={transcriptOpen}
@@ -2079,6 +2079,7 @@ function App() {
         )}
         {screen === "calls" && (
           <CallHistory
+            dndControls={dndControls}
             key={callsView}
             calls={state.calls.filter((call) => call.direction === "incoming" || scopedCallIds.has(call.id))}
             leads={state.leads}
@@ -2570,7 +2571,31 @@ function IncomingSetup({ localSetup }: { localSetup: boolean }) {
   </div>;
 }
 
+function PageHeadingRow({ children, controls, className = "", allowOutside = true }: { children: ReactNode; controls: ReactNode; className?: string; allowOutside?: boolean }) {
+  const row = useRef<HTMLDivElement>(null);
+  const [height, setHeight] = useState(74);
+  const [outside, setOutside] = useState(false);
+  useLayoutEffect(() => {
+    const header = row.current?.querySelector<HTMLElement>(".topbar");
+    if (!header) return;
+    const update = () => {
+      if (!row.current) return;
+      const nextHeight = header.getBoundingClientRect().height;
+      setHeight(nextHeight);
+      // Leave enough room for the square, its gap, the settings corner and the viewport edge.
+      setOutside(allowOutside && document.documentElement.clientWidth - row.current.getBoundingClientRect().right >= nextHeight + 24);
+    };
+    update();
+    const observer = new ResizeObserver(update);
+    observer.observe(header);
+    window.addEventListener("resize", update);
+    return () => { observer.disconnect(); window.removeEventListener("resize", update); };
+  }, [allowOutside]);
+  return <div ref={row} className={`page-heading-row ${outside ? "is-outside" : ""} ${className}`} style={{ "--dnd-size": `${height}px` } as CSSProperties}>{children}{controls}</div>;
+}
+
 function CallHistory({
+  dndControls,
   calls,
   leads,
   onStartDialing,
@@ -2586,6 +2611,7 @@ function CallHistory({
   incomingEnabled,
   onIncomingSettings,
 }: {
+  dndControls: ReactNode;
   calls: CallRecord[];
   leads: Lead[];
   onStartDialing: () => void;
@@ -2631,7 +2657,7 @@ function CallHistory({
 
   return (
     <section className="calls-page" aria-label="Calls">
-      <header className="topbar calls-page__topbar">
+      <PageHeadingRow controls={dndControls} className="calls-page__heading"><header className="topbar calls-page__topbar">
         <h1>Calls</h1>
         <div className="top-actions calls-page__actions">
           <button className="quiet-button" onClick={onOpenDialer}>
@@ -2641,7 +2667,7 @@ function CallHistory({
             <FileDown size={15} /> Export
           </button>
         </div>
-      </header>
+      </header></PageHeadingRow>
 
       {isOwner && <section className="incoming-status" aria-label="Incoming calling"><span className="incoming-status__icon" aria-hidden="true"><PhoneCall size={18} /></span><div><b>Incoming calls</b><span><StatusSignal tone={incomingEnabled ? listeningSignal(listening).tone : "neutral"}>{incomingEnabled ? listeningSignal(listening).label : "Incoming calls are off"}</StatusSignal></span></div>{!incomingEnabled ? <button type="button" className="quiet-button" onClick={onIncomingSettings}>Open settings</button> : listening === "ready" ? <button type="button" className="quiet-button" disabled={incomingActive} onClick={onStopListening}>Stop listening</button> : <button type="button" className="quiet-button" disabled={listening === "connecting" || incomingActive} onClick={onListen}>Listen for calls</button>}</section>}
 
@@ -6871,6 +6897,7 @@ function ResendSetupGuide({ saved }: { saved: boolean }) {
 
 function WhatsNew() {
   const releases = [
+    { version: "2.7.3", items: [{ title: "Do Not Disturb controls", detail: "The controls now sit at the top right beside page headers." }] },
     { version: "2.7.2", items: [{ title: "Animated Wave logo", detail: "The Wave theme now brings flowing waves into the Open Dialer logo. The Hacker theme is now called Binary." }] },
     { version: "2.7.1", items: [{ title: "Softer Liquid Glass sidebar", detail: "The sidebar has a more consistent, subtle edge across themes." }] },
     { version: "2.7.0", items: [{ title: "Wave theme", detail: "Choose the console-inspired Wave theme for a deep green workspace with gently moving waves. It works with Liquid Glass and respects reduced-motion settings." }] },

@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.7.3
+
+- Move Do Not Disturb controls to the top right and make page headers responsive to their position.
+
 ## 2.7.2
 
 - Animate the Wave theme logo and rename the Hacker theme to Binary.
