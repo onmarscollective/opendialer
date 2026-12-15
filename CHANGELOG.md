@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.7.1
+
+- Soften and unify the Liquid Glass sidebar edge across themes.
+
 ## 2.7.0
 
 - Add the Wave appearance theme, with slow-moving background ribbons, a navy sidebar, Liquid Glass support and reduced-motion support.

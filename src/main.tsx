@@ -6871,6 +6871,7 @@ function ResendSetupGuide({ saved }: { saved: boolean }) {
 
 function WhatsNew() {
   const releases = [
+    { version: "2.7.1", items: [{ title: "Softer Liquid Glass sidebar", detail: "The sidebar has a more consistent, subtle edge across themes." }] },
     { version: "2.7.0", items: [{ title: "Wave theme", detail: "Choose the console-inspired Wave theme for a deep green workspace with gently moving waves. It works with Liquid Glass and respects reduced-motion settings." }] },
     { version: "2.6.4", items: [{ title: "Updated Windows installer", detail: "The latest Windows installer includes the recent reliability improvements." }] },
     { version: "2.6.3", items: [{ title: "Optional diagnostics", detail: "Servers can report limited workspace transfer errors to PostHog when configured." }] },
