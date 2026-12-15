@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.7.2
+
+- Animate the Wave theme logo and rename the Hacker theme to Binary.
+- Restore the Wave appearance before the app starts to avoid a light-theme flash.
+
 ## 2.7.1
 
 - Soften and unify the Liquid Glass sidebar edge across themes.
