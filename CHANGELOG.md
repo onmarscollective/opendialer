@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.6.7
+
+- Clarify the workspace loading improvements in Settings → What's new.
+
 ## 2.6.6
 
 - Record the sidebar direction for the planned PS3-inspired theme.

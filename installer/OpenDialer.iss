@@ -7,7 +7,7 @@
 ; address and a fresh encryption key.
 
 #ifndef AppVersion
-  #define AppVersion "2.6.6"
+  #define AppVersion "2.6.7"
 #endif
 #define Repo "https://github.com/yogabayusavira/open-dialer"
 
