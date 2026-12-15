@@ -1,0 +1,61 @@
+/* Wave: an original, console-menu-inspired finish built on the dark theme. */
+html[data-appearance="wave"] {
+  --color-canvas: #0a1d20;
+  --color-sidebar: #0b1d29;
+  --color-surface: #112d30;
+  --color-surface-raised: #193b3d;
+  --color-input: #0b2429;
+  --color-border: #355653;
+  --color-border-strong: #567a75;
+  --color-text: #f1f7ff;
+  --color-text-muted: #bfd5cf;
+  --color-text-faint: #a7c2b9;
+  --color-accent: #24685e;
+  --color-accent-hover: #347e72;
+  --color-on-accent: #fff;
+  --color-accent-text: #dcf5ee;
+  --color-accent-subtle: #224d4b;
+  --color-accent-border: #6b9a91;
+  --color-link: #c0e9dc;
+  --color-focus: #b8e8dc;
+  --chart-conversation: #83cbb7;
+}
+html[data-appearance="wave"] body { background: var(--color-canvas); }
+html[data-appearance="wave"] .app-shell { position: relative; z-index: 0; background: transparent; }
+html[data-appearance="wave"] .brand-logo { background-image: url("/logo-blue.png"); filter: hue-rotate(-35deg); }
+html[data-appearance="wave"] .sidebar { background: var(--color-sidebar); }
+html[data-appearance="wave"] .sidebar .nav-item--active {
+  background: linear-gradient(115deg, rgb(220 240 255 / 18%), rgb(140 190 239 / 10%));
+  box-shadow: inset 0 0 0 1px rgb(188 222 255 / 24%);
+  color: var(--color-text);
+}
+html[data-appearance="wave"] .sidebar .nav-item:not(.nav-item--active):is(:hover, :focus-visible) {
+  background: rgb(205 228 255 / 10%);
+  color: var(--color-text);
+}
+.wave-background {
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  overflow: hidden;
+  pointer-events: none;
+  background: radial-gradient(ellipse at 72% 22%, #366e60 0%, #194039 45%, #0a1d20 100%);
+}
+.wave-background__ribbons { position: absolute; display: flex; top: -18%; left: 0; width: 200%; height: 100%; animation: wave-flow 24s linear infinite; }
+.wave-background__ribbons svg { display: block; flex: 0 0 50%; width: 50%; height: 100%; }
+.wave-line { fill: none; stroke: #d5ebff; stroke-width: .9; opacity: .30; }
+.wave-line--two { opacity: .14; }
+.wave-background__particles {
+  position: absolute;
+  inset: 0;
+  background-image: radial-gradient(circle, rgb(223 242 255 / 60%) 0 1px, transparent 1.8px), radial-gradient(circle, rgb(196 224 255 / 38%) 0 1px, transparent 1.8px);
+  background-size: 287px 239px, 389px 347px;
+  background-position: 37px 83px, 161px 127px;
+  opacity: .35;
+  animation: wave-particles 14s ease-in-out infinite alternate;
+}
+@keyframes wave-flow { from { transform: translate3d(0, 0, 0); } to { transform: translate3d(-50%, 0, 0); } }
+@keyframes wave-particles { from { opacity: .2; transform: translateY(0); } to { opacity: .48; transform: translateY(-10px); } }
+@media (prefers-reduced-motion: reduce) {
+  .wave-background__ribbons, .wave-background__particles { animation: none; }
+}

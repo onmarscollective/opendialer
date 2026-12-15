@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.7.0
+
+- Add the Wave appearance theme, with slow-moving background ribbons, a navy sidebar, Liquid Glass support and reduced-motion support.
+
 ## 2.6.7
 
 - Clarify the workspace loading improvements in Settings → What's new.

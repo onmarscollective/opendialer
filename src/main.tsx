@@ -111,6 +111,7 @@ import {
   Maximize2,
   Minimize2,
   ArrowUpDown,
+  Waves,
 } from "lucide-react";
 import { Call, Device } from "@twilio/voice-sdk";
 import { hoursStatus, nowIn, parseHours } from "./hours";
@@ -128,9 +129,11 @@ import "./styles.css";
 import "./design-system.css";
 import "./theme-matrix.css";
 import "./glass.css";
+import "./theme-wave.css";
 import { dashboardPeriodStart, dashboardPeriods, dashboardWonSeries, type DashboardPeriod } from "./dashboard-period";
 import { Binary } from "lucide-react";
 import { HackerVisitor, MatrixRain } from "./matrix-rain";
+import { WaveBackground } from "./wave-background";
 
 type Lead = {
   id: string;
@@ -251,12 +254,13 @@ type LinkResult = { emailed?: boolean; link?: string; emailError?: string };
 type NumberOption = { sid: string; number: string; label: string };
 type Session = { authenticated: boolean; firstRun?: boolean };
 type Screen = "home" | "queue" | "scripts" | "automations" | "voicemails" | "campaigns" | "calls" | "leads" | "followups" | "activity" | "pipeline" | "analytics" | "settings" | "unibox" | "calendar";
-type Appearance = "dark" | "light" | "cubes" | "matrix" | "hacker";
+type Appearance = "dark" | "light" | "cubes" | "matrix" | "hacker" | "wave";
 // Every look, in the order the sidebar switch and Settings → Appearance show them.
 const themes = [
   { value: "light", label: "Light", icon: Sun, shot: "/appearance-light.webp", note: "White and grey pages on a faint grid, a dark sidebar and an amber accent." },
   { value: "dark", label: "Dark", icon: Moon, shot: "/appearance-dark.webp", note: "Dark surfaces with a purple accent. Easy on the eyes through long calling sessions." },
   { value: "cubes", label: "Cubes", icon: Grid3x3, shot: "/appearance-cubes.webp", note: "Light pages over white cubes, blue accents and a cube-lit sidebar." },
+  { value: "wave", label: "Wave", icon: Waves, shot: "/appearance-wave.svg", note: "Deep green with gently flowing waves and silver accents." },
   { value: "matrix", label: "Hacker", icon: Binary, shot: "/appearance-matrix.webp", note: "Dark and green, with 0s and 1s rising behind the app and through the logo." },
 ] as const;
 // Easter egg: only offered in Settings → Appearance, never by the sidebar button. Hacker, plus a visitor now and then.
@@ -1209,7 +1213,7 @@ function App() {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [loadDetails, setLoadDetails] = useState<string | null>(null);
   const [detailsCopied, setDetailsCopied] = useState(false);
-  const [appearance, setAppearance] = useState<Appearance>(() => { const saved = localStorage.getItem("open-dialer-theme"); return saved === "dark" || saved === "cubes" || saved === "matrix" || saved === "hacker" ? saved : "light"; });
+  const [appearance, setAppearance] = useState<Appearance>(() => { const saved = localStorage.getItem("open-dialer-theme"); return saved === "dark" || saved === "cubes" || saved === "matrix" || saved === "hacker" || saved === "wave" ? saved : "light"; });
   const [glass, setGlass] = useState(() => { try { return localStorage.getItem("open-dialer-glass") === "on"; } catch { return false; } });
   const [wallpaper, setWallpaper] = useState(() => { try { return localStorage.getItem("open-dialer-wallpaper") || ""; } catch { return ""; } });
   const [notificationPermission, setNotificationPermission] = useState(() => typeof Notification === "undefined" ? "unavailable" : Notification.permission);
@@ -1370,7 +1374,7 @@ function App() {
   };
   useEffect(() => { checkSession(); }, []);
   useEffect(() => {
-    document.documentElement.dataset.theme = appearance === "dark" || appearance === "matrix" || appearance === "hacker" ? "dark" : "light";
+    document.documentElement.dataset.theme = appearance === "dark" || appearance === "matrix" || appearance === "hacker" || appearance === "wave" ? "dark" : "light";
     document.documentElement.dataset.appearance = appearance === "hacker" ? "matrix" : appearance;
     localStorage.setItem("open-dialer-theme", appearance);
   }, [appearance]);
@@ -1876,6 +1880,7 @@ function App() {
   return (
     <main className="app-shell">
       {!wallpaper && (appearance === "matrix" || appearance === "hacker") && <MatrixRain />}
+      {!wallpaper && appearance === "wave" && <WaveBackground />}
       {appearance === "hacker" && <HackerVisitor />}
       {showWizard && <SetupWizard state={state} local={localSetup} onLocal={changeLocalSetup} onRefresh={refresh} onClose={closeWizard} />}
       <div className="sidebar-dnd" aria-label="Do Not Disturb controls"><button type="button" className="sidebar-inbox-alerts" aria-label={`Do not disturb ${doNotDisturb ? "on" : "off"}`} aria-pressed={doNotDisturb} title={`Do not disturb ${doNotDisturb ? "on" : "off"} · Click to ${doNotDisturb ? "turn off" : "turn on"}`} onClick={toggleInboxAlerts}>{doNotDisturb ? <BellOff size={19} /> : <Bell size={19} />}</button><button type="button" className="sidebar-dnd__settings" aria-label="Do Not Disturb settings" title="Do Not Disturb settings" onClick={() => setDndSettingsOpen(true)}><SlidersHorizontal size={13} /></button></div>
@@ -6866,6 +6871,7 @@ function ResendSetupGuide({ saved }: { saved: boolean }) {
 
 function WhatsNew() {
   const releases = [
+    { version: "2.7.0", items: [{ title: "Wave theme", detail: "Choose the console-inspired Wave theme for a deep green workspace with gently moving waves. It works with Liquid Glass and respects reduced-motion settings." }] },
     { version: "2.6.4", items: [{ title: "Updated Windows installer", detail: "The latest Windows installer includes the recent reliability improvements." }] },
     { version: "2.6.3", items: [{ title: "Optional diagnostics", detail: "Servers can report limited workspace transfer errors to PostHog when configured." }] },
     { version: "2.6.2", items: [{ title: "Faster, more reliable workspace loading", detail: "Workspace downloads are smaller, and Open Dialer automatically retries interrupted downloads. This helps reduce connection errors when opening or refreshing the app." }] },

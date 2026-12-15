@@ -54,7 +54,7 @@ Optional paid services and their costs are listed in Settings.
   admins add, open and manage every company from Settings → Admin (see [Roles and Admin settings](#roles-and-admin-settings)).
 - **Guided setup:** after you create your account, a one-question-at-a-time wizard connects Twilio, email, Gmail and
   AI. Skip any step and finish it later in Settings.
-- **Themes:** Light (default), Dark, Cubes and Hacker, switchable from the sidebar. Optional Liquid Glass and custom WebP wallpapers are available in Settings → Appearance on each device.
+- **Themes:** Light (default), Dark, Cubes, Wave and Hacker, switchable from the sidebar. Wave brings a gently moving, green console-inspired background; it respects reduced-motion settings. Optional Liquid Glass and custom WebP wallpapers are available in Settings → Appearance on each device.
 
 Incoming calls are enabled by default for new settings; a manager can switch them off in Settings → Incoming calls and texts.
 Choose **Connect calls and texts** there to configure Twilio's incoming webhooks.
