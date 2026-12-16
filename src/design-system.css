@@ -700,6 +700,7 @@ html[data-theme="light"][data-appearance="cubes"] :is(.login-card, .setup-wizard
 
 /* Navigation rows 36px. */
 .sidebar .nav-item { min-height: 36px; padding-block: 0; }
+.sidebar .nav-item .nav-item__alpha { margin-left: auto; padding: 2px 6px; border: 1px solid currentColor; border-radius: 5px; font-size: 10px; line-height: 1.2; font-weight: 600; opacity: .8; }
 /* Bold is 600 everywhere (browser default is 700, and 900 when nested). */
 b, strong { font-weight: 600; }
 .followups small { font-size: var(--font-size-meta); }
@@ -2242,6 +2243,7 @@ body:has(.in-call-bar) .sidebar-dnd { bottom: 106px; }
 .dnd-settings__days button[aria-pressed="true"] { background: var(--color-accent-subtle); border-color: var(--color-accent); }
 .dnd-settings__note { font-size: var(--font-size-meta); }
 .calendar-page { display: grid; gap: var(--space-4); }
+.calendar-page > .settings-panel { max-width: none; min-width: 0; }
 .calendar-connect { display: grid; justify-items: start; gap: var(--space-3); }
 .calendar-connect h2, .calendar-connect p, .calendar-toolbar h2, .calendar-toolbar p, .calendar-event h3, .calendar-event p { margin: 0; }
 .calendar-connect p, .calendar-toolbar p, .calendar-event p, .calendar-empty span { color: var(--color-text-muted); }
@@ -2627,5 +2629,8 @@ html[data-theme="dark"] {
 .calendar-week__body { display: grid; grid-template-columns: 60px repeat(7, minmax(0, 1fr)); max-height: 680px; overflow-y: auto; }
 .calendar-week__times > div { height: 60px; text-align: right; padding-right: 8px; font-size: 11px; color: var(--color-text-muted); }
 .calendar-week__day { position: relative; height: 1440px; border-left: 1px solid var(--color-border); background: repeating-linear-gradient(to bottom, transparent 0, transparent 59px, var(--color-border) 59px, var(--color-border) 60px); }
-.calendar-week__event { position: absolute; box-sizing: border-box; overflow: auto; padding: 4px 6px; border: 1px solid var(--color-border); border-radius: 6px; background: var(--color-surface); font-size: 12px; display: flex; flex-direction: column; gap: 2px; z-index: 1; }
+.calendar-week__event { position: absolute; box-sizing: border-box; min-width: 0; overflow: hidden; padding: 4px 6px; border: 1px solid var(--color-border); border-radius: 6px; background: var(--color-surface); font-size: 12px; display: flex; flex-direction: column; gap: 2px; z-index: 1; }
 .calendar-week__event a { color: var(--color-accent); }
+
+.calendar-week__event b { display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.calendar-week__event a { flex-shrink: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; line-height: 16px; }

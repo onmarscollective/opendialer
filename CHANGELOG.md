@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.8.3
+
+- Label Calendar as alpha and improve event sizing, overlap and page width.
+
 ## 2.8.2
 
 - Make the Wave theme more visible with broader flowing ribbons.
