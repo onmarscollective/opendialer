@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.8.2
+
+- Make the Wave theme more visible with broader flowing ribbons.
+
 ## 2.8.1
 
 - Add an initial weekly Calendar view.
