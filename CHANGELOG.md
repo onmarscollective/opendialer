@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.8.4
+
+- Fix the dependency lockfile used for clean builds.
+
 ## 2.8.3
 
 - Label Calendar as alpha and improve event sizing, overlap and page width.
