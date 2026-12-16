@@ -55,8 +55,8 @@ html[data-appearance="wave"] .sidebar .nav-item:not(.nav-item--active):is(:hover
 }
 .wave-background__ribbons { position: absolute; display: flex; top: -18%; left: 0; width: 200%; height: 100%; animation: wave-flow 24s linear infinite; }
 .wave-background__ribbons svg { display: block; flex: 0 0 50%; width: 50%; height: 100%; }
-.wave-line { fill: none; stroke: #d5ebff; stroke-width: .9; opacity: .30; }
-.wave-line--two { opacity: .14; }
+.wave-line { fill: none; stroke: #d5ebff; stroke-width: 1.8; opacity: .38; }
+.wave-line--two { opacity: .24; }
 .wave-background__particles {
   position: absolute;
   inset: 0;

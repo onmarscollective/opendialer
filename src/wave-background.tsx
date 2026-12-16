@@ -11,11 +11,11 @@ export function WaveBackground() {
                 <stop offset="1" stopColor="#a4e0c8" stopOpacity=".01" />
               </linearGradient>
             </defs>
-            <path fill={`url(#wave-ribbon-fill-${tile})`} d="M0 662 C240 662 400 710 720 680 S1200 662 1440 662 L1440 680 C1200 680 1020 680 720 696 S240 680 0 680Z" />
-            <path className="wave-line wave-line--one" d="M0 664 C240 664 400 706 720 678 S1200 664 1440 664" />
-            <path className="wave-line wave-line--two" d="M0 670 C240 670 400 713 720 686 S1200 670 1440 670" />
-            <path className="wave-line wave-line--one" d="M0 676 C240 676 400 720 720 693 S1200 676 1440 676" />
-            <path className="wave-line wave-line--two" d="M0 682 C240 682 400 726 720 700 S1200 682 1440 682" />
+            <path fill={`url(#wave-ribbon-fill-${tile})`} d="M0 650 C240 650 360 720 640 695 S1080 560 1440 650 L1440 694 C1080 604 920 728 640 743 S240 694 0 694Z" />
+            <path className="wave-line wave-line--one" d="M0 650 C240 650 360 720 640 695 S1080 560 1440 650" />
+            <path className="wave-line wave-line--two" d="M0 662 C240 662 360 732 640 707 S1080 572 1440 662" />
+            <path className="wave-line wave-line--one" d="M0 674 C240 674 360 744 640 719 S1080 584 1440 674" />
+            <path className="wave-line wave-line--two" d="M0 686 C240 686 360 756 640 731 S1080 596 1440 686" />
           </svg>
         ))}
       </div>
