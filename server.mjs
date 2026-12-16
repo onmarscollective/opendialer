@@ -42,7 +42,6 @@ if (!database) {
 let databaseReady;
 const loginAttempts = new Map();
 const gmailAuthorizations = new Map();
-const calendarAuthorizations = new Map();
 // Each request runs with its signed-in user and their company's workspace id; storage reads and writes use it.
 const requestContext = new AsyncLocalStorage();
 // The workspace that existed before accounts keeps its original row id, so its data didn't have to move.
@@ -1804,6 +1803,52 @@ function mime(path) {
   );
 }
 
+// Calendar authorization attempts are stored in the shared state store, not in a
+// process-local map. The browser cookie binds each attempt to its initiator.
+const calendarPendingId = "calendar-oauth-pending";
+function calendarStateHash(key) { return createHash("sha256").update(key).digest("hex"); }
+function calendarCookieName(key) { return `calendar_oauth_${calendarStateHash(key).slice(0, 24)}`; }
+function calendarResult(res, success, message) {
+  res.writeHead(success ? 200 : 400, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "referrer-policy": "no-referrer", "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'" });
+  res.end(`<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Google Calendar · Open Dialer</title><style>body{font:16px system-ui,sans-serif;background:#151515;color:#eee;display:grid;min-height:90vh;place-items:center;margin:0}main{background:#202020;border:1px solid #444;border-radius:16px;padding:32px;max-width:430px;margin:24px}p{line-height:1.5;color:#ccc}a{display:inline-block;background:#6c3c91;color:white;padding:12px 16px;border-radius:8px;text-decoration:none}</style><main><h1>${success ? "Google Calendar connected" : "Could not connect Google Calendar"}</h1><p>${message}</p><a href="/calendar">Return to Calendar</a></main></html>`);
+}
+async function calendarCallback(req, res, url) {
+  const key = url.searchParams.get("state") || "";
+  if (!/^[A-Za-z0-9_-]{43}$/.test(key) || !safeEqual(cookies(req)[calendarCookieName(key)] || "", key)) return calendarResult(res, false, "This connection link is invalid or has already been used. Return to Calendar and start a new connection.");
+  res.setHeader("set-cookie", `${calendarCookieName(key)}=; HttpOnly; SameSite=Lax; Path=/api/calendar/callback; Max-Age=0`);
+  try {
+    const pending = await exclusive(async () => {
+      const attempts = await readBlob(calendarPendingId) || {};
+      const id = calendarStateHash(key), item = attempts[id];
+      if (!item || item.expires <= Date.now()) return null;
+      delete attempts[id];
+      await writeBlob(calendarPendingId, attempts);
+      const accounts = await readAccounts();
+      const user = accounts.users.find((u) => u.id === item.user && (u.sessionVersion || 0) === item.version && (u.workspace === item.ws || serverRank(u)));
+      return user && accounts.workspaces.some((ws) => ws.id === item.ws) ? item : null;
+    });
+    if (!pending) return calendarResult(res, false, "This connection link expired or was already used. Return to Calendar and start again.");
+    const code = url.searchParams.get("code"), client = gmailClient();
+    if (!code || !client) return calendarResult(res, false, "Google authorization was cancelled or the Google app is unavailable. Return to Calendar to try again.");
+    const response = await fetch("https://oauth2.googleapis.com/token", { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, body: new URLSearchParams({ code, client_id: client.id, client_secret: client.secret, redirect_uri: pending.redirect, code_verifier: unseal(pending.verifier), grant_type: "authorization_code" }), signal: AbortSignal.timeout(15000) });
+    const tokens = await response.json().catch(() => ({}));
+    const scopes = String(tokens.scope || "").split(/\s+/);
+    if (!response.ok || !tokens.refresh_token || !["https://www.googleapis.com/auth/calendar.events", "https://www.googleapis.com/auth/calendar.calendarlist.readonly"].every((scope) => scopes.includes(scope))) return calendarResult(res, false, "Google did not grant the required calendar and offline access. Return to Calendar and try again.");
+    const saved = await exclusive(async () => {
+      const accounts = await readAccounts();
+      const user = accounts.users.find((u) => u.id === pending.user && (u.sessionVersion || 0) === pending.version && (u.workspace === pending.ws || serverRank(u)));
+      if (!user || !accounts.workspaces.some((ws) => ws.id === pending.ws)) return false;
+      await requestContext.run({ ...requestContext.getStore(), ws: pending.ws, user }, () => writeBlob(scopedBlob(`calendar-user:${user.id}`), { token: seal(tokens.refresh_token) }));
+      return true;
+    });
+    if (!saved) return calendarResult(res, false, "Your workspace access changed during the connection. Sign in and try again.");
+    return calendarResult(res, true, "Your Google Calendar is ready to use in Open Dialer.");
+  } catch (error) {
+    console.error(`[calendar-oauth] Connection failed (${error?.code || error?.name || "error"}).`);
+    return calendarResult(res, false, "The connection could not be completed. Return to Calendar and start a new connection. If it continues, ask your server administrator to check the server logs.");
+  }
+}
+
 createServer(async (req, res) => {
   try {
     const url = new URL(
@@ -1811,16 +1856,16 @@ createServer(async (req, res) => {
       `http://${req.headers.host || "localhost"}`,
     );
     const store = { ws: null, user: null };
+    if (url.pathname === "/api/calendar/callback" && req.method === "GET") return await requestContext.run(store, () => calendarCallback(req, res, url));
     if (url.pathname.startsWith("/api/") && !url.pathname.startsWith("/api/twilio/voice/")) {
       store.user = await sessionUser(req);
-      if (["/api/gmail/callback", "/api/calendar/callback"].includes(url.pathname) && !store.user) {
+      if (url.pathname === "/api/gmail/callback" && !store.user) {
         const key = url.searchParams.get("state") || "";
-        const isCalendar = url.pathname === "/api/calendar/callback";
-        const pending = (isCalendar ? calendarAuthorizations : gmailAuthorizations).get(key);
-        if (pending && pending.expires > Date.now() && safeEqual(cookies(req)[isCalendar ? "calendar_oauth" : "gmail_oauth"] || "", key)) {
+        const pending = gmailAuthorizations.get(key);
+        if (pending && pending.expires > Date.now() && safeEqual(cookies(req).gmail_oauth || "", key)) {
           const accounts = await readAccounts();
           // The person who started it: that company's manager, or a server admin who had it open.
-          store.user = accounts.users.find((user) => user.id === pending.user && (user.workspace === pending.ws ? (isCalendar || user.role === "owner") : serverRank(user)) && (user.sessionVersion || 0) === pending.version) || null;
+          store.user = accounts.users.find((user) => user.id === pending.user && (user.workspace === pending.ws ? user.role === "owner" : serverRank(user)) && (user.sessionVersion || 0) === pending.version) || null;
           if (store.user && store.user.workspace !== pending.ws) { store.ws = pending.ws; store.acting = true; }
         }
       }
@@ -2191,25 +2236,14 @@ async function route(req, res, url) {
       const callback = new URL(gmailRedirect(req)); callback.pathname = "/api/calendar/callback"; callback.search = ""; callback.hash = "";
       if ((callback.protocol !== "https:" && !(callback.protocol === "http:" && ["localhost", "127.0.0.1"].includes(callback.hostname))) || callback.host.toLowerCase() !== String(req.headers.host || "").toLowerCase()) return json(res, 400, { error: `Open Open Dialer at ${callback.origin} to connect Calendar.` });
       const key = randomBytes(32).toString("base64url"); const verifier = randomBytes(32).toString("base64url");
-      for (const [old, pending] of calendarAuthorizations) if (pending.expires < Date.now()) calendarAuthorizations.delete(old);
-      calendarAuthorizations.set(key, { user: currentUser().id, ws: currentWorkspace(), version: currentUser().sessionVersion || 0, verifier, redirect: callback.toString(), expires: Date.now() + 600_000 });
-      res.setHeader("set-cookie", `calendar_oauth=${key}; HttpOnly; SameSite=Lax; Path=/api/calendar/callback; Max-Age=600${callback.protocol === "https:" ? "; Secure" : ""}`);
+      const attempts = await readBlob(calendarPendingId) || {};
+      for (const [id, pending] of Object.entries(attempts)) if (pending.expires <= Date.now()) delete attempts[id];
+      attempts[calendarStateHash(key)] = { user: currentUser().id, ws: currentWorkspace(), version: currentUser().sessionVersion || 0, verifier: seal(verifier), redirect: callback.toString(), expires: Date.now() + 600_000 };
+      await writeBlob(calendarPendingId, attempts);
+      res.setHeader("set-cookie", `${calendarCookieName(key)}=${key}; HttpOnly; SameSite=Lax; Path=/api/calendar/callback; Max-Age=600${callback.protocol === "https:" ? "; Secure" : ""}`);
       const auth = new URL("https://accounts.google.com/o/oauth2/v2/auth");
       auth.search = new URLSearchParams({ client_id: client.id, redirect_uri: callback.toString(), response_type: "code", scope: "https://www.googleapis.com/auth/calendar.events https://www.googleapis.com/auth/calendar.calendarlist.readonly", access_type: "offline", prompt: "consent", state: key, code_challenge: createHash("sha256").update(verifier).digest("base64url"), code_challenge_method: "S256" }).toString();
       return json(res, 200, { url: auth.toString() });
-    }
-    if (url.pathname === "/api/calendar/callback" && req.method === "GET") {
-      const key = url.searchParams.get("state") || ""; const pending = calendarAuthorizations.get(key); calendarAuthorizations.delete(key);
-      res.setHeader("set-cookie", "calendar_oauth=; HttpOnly; SameSite=Lax; Path=/api/calendar/callback; Max-Age=0");
-      if (!pending || pending.expires < Date.now() || pending.user !== currentUser().id || pending.ws !== currentWorkspace() || !safeEqual(cookies(req).calendar_oauth || "", key)) return json(res, 400, { error: "Calendar connection expired. Start again from Calendar." });
-      const code = url.searchParams.get("code"); const client = gmailClient();
-      if (!code || !client) return json(res, 400, { error: "Google authorization was cancelled or the Google app is unavailable." });
-      const response = await fetch("https://oauth2.googleapis.com/token", { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, body: new URLSearchParams({ code, client_id: client.id, client_secret: client.secret, redirect_uri: pending.redirect, code_verifier: pending.verifier, grant_type: "authorization_code" }) });
-      const tokens = await response.json().catch(() => ({}));
-      const scopes = String(tokens.scope || "").split(/\s+/);
-      if (!response.ok || !tokens.refresh_token || !["https://www.googleapis.com/auth/calendar.events", "https://www.googleapis.com/auth/calendar.calendarlist.readonly"].every((scope) => scopes.includes(scope))) return json(res, 400, { error: "Google did not grant calendar access and offline access. Connect Calendar again." });
-      await writeBlob(calendarBlob(), { token: seal(tokens.refresh_token) });
-      res.writeHead(303, { location: "/calendar", "cache-control": "no-store", "referrer-policy": "no-referrer" }); return res.end();
     }
     if (url.pathname === "/api/calendar/connection" && req.method === "DELETE") { await writeBlob(calendarBlob(), null); return json(res, 200, { ok: true }); }
     if (url.pathname === "/api/calendar" && req.method === "GET") {

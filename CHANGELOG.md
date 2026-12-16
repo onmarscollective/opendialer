@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.8.0
+
+- Fix Google Calendar connection on PostgreSQL and preserve pending sign-ins across restarts.
+- Add clearer Calendar connection feedback and updated Google Cloud setup instructions.
+
 ## 2.7.2
 
 - Animate the Wave theme logo and rename the Hacker theme to Binary.
