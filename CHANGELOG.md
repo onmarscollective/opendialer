@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.8.1
+
+- Add an initial weekly Calendar view.
+
 ## 2.8.0
 
 - Fix Google Calendar connection on PostgreSQL and preserve pending sign-ins across restarts.

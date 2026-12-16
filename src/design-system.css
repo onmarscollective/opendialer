@@ -2619,3 +2619,13 @@ html[data-theme="dark"] {
 .connection-diagnostics { width: min(100%, 38rem); padding: 14px 16px; text-align: left; border: 1px solid var(--color-border); border-radius: var(--radius-surface); color: var(--color-text); background: var(--color-surface); }
 .connection-diagnostics summary { cursor: pointer; font-size: var(--font-size-body); }
 .connection-diagnostics pre { margin: 12px 0; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--color-text-muted); font: inherit; font-size: var(--font-size-meta); font-weight: 400; }
+.calendar-week { padding: 0; overflow: hidden; }
+.calendar-week__header { display: grid; grid-template-columns: 60px repeat(7, minmax(0, 1fr)); border-bottom: 1px solid var(--color-border); text-align: center; }
+.calendar-week__header > div { padding: 12px 4px; display: grid; gap: 4px; color: var(--color-text-muted); }
+.calendar-week__header strong { font-size: 22px; color: var(--color-text); }
+.calendar-week__header .is-today strong { color: var(--color-accent); }
+.calendar-week__body { display: grid; grid-template-columns: 60px repeat(7, minmax(0, 1fr)); max-height: 680px; overflow-y: auto; }
+.calendar-week__times > div { height: 60px; text-align: right; padding-right: 8px; font-size: 11px; color: var(--color-text-muted); }
+.calendar-week__day { position: relative; height: 1440px; border-left: 1px solid var(--color-border); background: repeating-linear-gradient(to bottom, transparent 0, transparent 59px, var(--color-border) 59px, var(--color-border) 60px); }
+.calendar-week__event { position: absolute; box-sizing: border-box; overflow: auto; padding: 4px 6px; border: 1px solid var(--color-border); border-radius: 6px; background: var(--color-surface); font-size: 12px; display: flex; flex-direction: column; gap: 2px; z-index: 1; }
+.calendar-week__event a { color: var(--color-accent); }
