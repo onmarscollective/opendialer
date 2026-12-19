@@ -356,7 +356,6 @@ const nav = [
   { id: "home", key: "home", label: "Dashboard", icon: House, group: "" },
   { id: "tasks", key: "followups", label: "Tasks", icon: ListChecks, group: "" },
   { id: "unibox", key: "unibox", label: "Unibox", icon: Inbox, group: "" },
-  { id: "calendar", key: "calendar", label: "Calendar", icon: CalendarDays, group: "" },
   // Campaigns sits right above the picker: you create campaigns here, and they're what the picker lists.
   { id: "campaigns", key: "campaigns", label: "Campaigns", icon: Megaphone, group: "" },
   { id: "dashboard", key: "queue", label: "Dialer", icon: Headset, group: "campaign" },
@@ -1138,6 +1137,8 @@ function welcomeFromHash() {
   return window.location.hash.startsWith("#welcome/") ? decodeURIComponent(window.location.hash.slice("#welcome/".length)) : null;
 }
 function screenFromPath(): Screen {
+  // Calendar is temporarily unavailable while its event layout is being improved.
+  if (pathParts().page === "calendar") return "home";
   return (Object.keys(screenHashes) as Screen[]).find((key) => screenHashes[key] === pathParts().page) || "home";
 }
 function playInboxSound(sound: AudioContext | null) {
@@ -1901,7 +1902,6 @@ function App() {
               >
                 <Icon size={18} />
                 <span>{label}</span>
-                {id === "calendar" && <b className="nav-item__alpha">Alpha</b>}
                 {id === "unibox" && unread > 0 && <b aria-label={`${unread} new`}>{unread > 99 ? "99+" : unread}</b>}
                 {id === "tasks" && followUps.length + (state.tasks || []).filter((task) => !task.doneAt).length > 0 && <b>{followUps.length + (state.tasks || []).filter((task) => !task.doneAt).length}</b>}
               </button>

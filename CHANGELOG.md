@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.8.5
+
+- Temporarily hide Calendar while its layout is being improved. Existing connections are preserved.
+
 ## 2.8.4
 
 - Fix the dependency lockfile used for clean builds.
