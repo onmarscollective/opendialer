@@ -117,6 +117,7 @@ import { Call, Device } from "@twilio/voice-sdk";
 import { hoursStatus, nowIn, parseHours } from "./hours";
 import { automationTriggers, flowGraph, n8nTemplate, openDialerExport } from "./automation-export";
 import type { Automation, AutomationStep, AutomationTrigger, ConditionOp, FlowEdge, FlowNode } from "./automation-export";
+import { automationTemplates, createAutomationFromTemplate } from "./automation-templates";
 import { money, prices } from "./prices";
 import { about } from "./about";
 import { roadmap } from "./roadmap";
@@ -5753,12 +5754,15 @@ function AutomationsPage({ actionHost, automations, scheduled, leads, settings, 
       setSaving(false);
     }
   };
-  const create = (trigger: AutomationTrigger) => {
-    const item: Automation = { id: `au_${Date.now()}`, name: triggerInfo[trigger].title, on: false, trigger, campaigns: [], ...(trigger === "schedule" ? { schedule: { cron: "0 8 * * *", timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC" } } : {}), ...(trigger === "outcome" || trigger === "transcribed" ? { outcomes: [] } : {}), nodes: [{ id: "trigger", step: null, x: 0, y: 0 }], edges: [] };
+  const createItem = (item: Automation) => {
     setPicking(false);
     setCreated(item);
     setOpenId(item.id);
     void save([...list, item]);
+  };
+  const create = (trigger: AutomationTrigger) => {
+    const item: Automation = { id: `au_${Date.now()}`, name: triggerInfo[trigger].title, on: false, trigger, campaigns: [], ...(trigger === "schedule" ? { schedule: { cron: "0 8 * * *", timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC" } } : {}), ...(trigger === "outcome" || trigger === "transcribed" ? { outcomes: [] } : {}), nodes: [{ id: "trigger", step: null, x: 0, y: 0 }], edges: [] };
+    createItem(item);
   };
   const open = list.find((item) => item.id === openId) || (created?.id === openId ? created : undefined);
   if (open) {
@@ -5812,10 +5816,17 @@ function AutomationsPage({ actionHost, automations, scheduled, leads, settings, 
       {picking && (
         <aside className="flow-panel" role="dialog" aria-labelledby="flow-panel-title">
           <header>
-            <h2 id="flow-panel-title">What starts this automation?</h2>
+            <h2 id="flow-panel-title">New automation</h2>
             <button type="button" className="close-button" onClick={() => setPicking(false)} aria-label="Close"><X size={18} /></button>
           </header>
           <div className="flow-options">
+            <h3 className="flow-options__heading">Start with a template</h3>
+            <p className="flow-options__hint">Each template creates an editable copy. Configure its steps before running or turning it on.</p>
+            {automationTemplates.map((template) => <button type="button" className="flow-option" key={template.id} onClick={() => createItem(createAutomationFromTemplate(template, `au_${Date.now()}`, Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC"))}>
+              <span className="flow-option__icon flow-option__icon--action" aria-hidden="true">{template.id === "apify-leads" ? <Globe size={18} /> : template.id === "drip-sms" ? <MessageSquare size={18} /> : <ChartColumn size={18} />}</span>
+              <span><b>{template.name}</b><small>{template.detail}</small></span>
+            </button>)}
+            <h3 className="flow-options__heading">Start from scratch</h3>
             {(Object.keys(triggerInfo) as AutomationTrigger[]).map((trigger) => {
               const Icon = triggerInfo[trigger].icon;
               return (
@@ -5873,6 +5884,7 @@ const toFlowEdge = (edge: FlowEdge) => ({ id: `${edge.from}:${edge.port}:${edge.
 
 function AutomationEditor({ automation, leads: allLeads, settings: allSettings, vault, error, onBack, onSave, onDelete, onOpenVault }: { automation: Automation; leads: Lead[]; settings: Record<string, CampaignSettings>; vault: Recording[]; error: string | null; onBack: () => void; onSave: (next: Automation) => Promise<boolean>; onDelete: () => void; onOpenVault: () => void }) {
   const [draft, setDraft] = useState<Automation>(() => { const { steps: _old, ...rest } = automation; return { ...rest, ...flowGraph(automation) }; });
+  const [fullScreen, setFullScreen] = useState(false);
   const nodes = draft.nodes || [];
   const edges = draft.edges || [];
   const selectedTriggers = automationTriggers(draft);
@@ -5950,11 +5962,12 @@ function AutomationEditor({ automation, leads: allLeads, settings: allSettings, 
     finally { setManualRunning(false); }
   };
   return (
-    <section className={`flow-page${panel !== null ? " has-panel" : ""}`}>
+    <section className={`flow-page${panel !== null ? " has-panel" : ""}${fullScreen ? " is-fullscreen" : ""}`}>
       <div className="flow-editor-summary">
         <div className="flow-editor-head">
           <button type="button" className="quiet-button" onClick={back}><ChevronRight size={16} className="flip" aria-hidden="true" /> All automations</button>
           <input className="flow-editor-head__name" value={draft.name} onChange={(event) => change({ ...draft, name: event.target.value })} aria-label="Automation name" title="Click to edit" />
+          <button type="button" className="quiet-button" onClick={() => setFullScreen((value) => !value)} aria-pressed={fullScreen} aria-label={fullScreen ? "Exit full screen" : "Full screen"}>{fullScreen ? <Minimize2 size={16} aria-hidden="true" /> : <Maximize2 size={16} aria-hidden="true" />} {fullScreen ? "Exit full screen" : "Full screen"}</button>
           {draft.trigger === "manual" ? <button type="button" className="primary-button" disabled={manualRunning} onClick={() => void runManual()}><Play size={16} aria-hidden="true" /> {manualRunning ? "Running…" : "Run workflow"}</button> : <label className="automation-switch">
             <input type="checkbox" role="switch" checked={draft.on} disabled={changingEnabled} onChange={() => { const next = { ...draft, on: !draft.on }; window.clearTimeout(saveTimer.current); dirty.current = false; setChangingEnabled(true); void onSave(next).then((ok) => { if (ok) setDraft(next); }).finally(() => setChangingEnabled(false)); }} />
             <span>{draft.on ? "Active" : "Off"}</span>
@@ -5964,6 +5977,7 @@ function AutomationEditor({ automation, leads: allLeads, settings: allSettings, 
         </div>
         {error && <p className="form-error" role="alert">{error}</p>}
         <p className="flow-editor-status">{draft.trigger !== "manual" && <><StatusSignal tone={draft.on ? "good" : "neutral"}>{draft.on ? "Active" : "Off"}</StatusSignal> · </>}{selectedTriggers.map((trigger) => triggerInfo[trigger].title).join(" or ")}. {triggerSummary(draft)}. {flowSteps(draft).length ? `${flowSteps(draft).length} step${flowSteps(draft).length === 1 ? "" : "s"} added.` : "Add a step to get started."} Changes save automatically.</p>
+        {(draft.trigger === "manual" || draft.trigger === "schedule") && <p className="flow-editor-status">Select each node to review its settings before running or enabling the workflow.</p>}
         {draft.trigger === "schedule" && <p className="flow-editor-status">Turning this off stops future starts. Runs already in progress continue until paused or stopped.</p>}
         {manualError && <p className="form-error" role="alert">{manualError}</p>}
         {runMessage && <p role="status">{runMessage}</p>}
@@ -7032,6 +7046,7 @@ function ResendSetupGuide({ saved }: { saved: boolean }) {
 
 function WhatsNew() {
   const releases = [
+    { version: "2.9.1", items: [{ title: "Automation templates", detail: "Start with editable workflows for finding leads, pacing texts, and emailing campaign reports." }, { title: "Full-screen automation editor", detail: "Expand the workflow canvas for more room to work." }] },
     { version: "2.9.0", items: [{ title: "Scheduled workflows", detail: "Build manual or scheduled workflows with Apify, lead imports and campaign reports." }, { title: "Drip and messaging", detail: "Pace batches, pause and resume runs, and review messages or provider requests that could not be confirmed." }] },
     { version: "2.8.0", items: [{ title: "Google Calendar connection", detail: "Calendar connections work more reliably after Google authorization, with clearer setup instructions and connection feedback." }] },
     { version: "2.7.2", items: [{ title: "Animated Wave logo", detail: "The Wave theme now brings flowing waves into the Open Dialer logo. The Hacker theme is now called Binary." }] },
