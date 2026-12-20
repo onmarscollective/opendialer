@@ -22,6 +22,14 @@ import { promisify } from "node:util";
 import { extname, join, normalize } from "node:path";
 import pg from "pg";
 import { readJsonFile, writeJsonFile } from "./file-storage.mjs";
+import { createWorkflowRun, advanceWorkflow, routeNodeOutputs } from "./workflow-engine.mjs";
+import { dataNodeHandlers } from "./workflow-nodes.mjs";
+import { campaignReport } from "./workflow-reports.mjs";
+import { advanceDurableWorkflow, settleDurableRun } from "./workflow-durable.mjs";
+import { startActor, getActorRun, getDatasetItems, isPermanentDatasetError } from "./apify-client.mjs";
+import { prepareApifyStart, confirmApifyStart, applyApifyStatus, applyApifyDataset } from "./apify-job.mjs";
+import { prepareSmsAttempt, confirmSmsSubmitted } from "./workflow-sms.mjs";
+import { CronExpressionParser } from "cron-parser";
 
 const port = Number(process.env.PORT || 3000);
 const gzipAsync = promisify(gzip);
@@ -683,7 +691,7 @@ function inboxStarKey(message) {
   return message.from?.replace(/\D/g, "") ? `phone:${message.from.replace(/\D/g, "")}` : `unknown:${message.sid}`;
 }
 function safeState(state) {
-  const { uniboxByUser, ...safe } = state;
+  const { uniboxByUser, workflowRuns, ...safe } = state;
   const markers = uniboxByUser?.[currentUser()?.id] || { read: [], starred: [] };
   const visibleMessages = state.messages || [];
   const legacyStars = new Map(visibleMessages.map((message) => [message.sid, inboxStarKey(message)]));
@@ -697,7 +705,7 @@ function safeState(state) {
   const envFallback = Boolean(process.env.RESEND_API_KEY && process.env.RESEND_FROM_EMAIL);
   const effectiveFrom = emailKey && email.from ? email.from : envFallback ? process.env.RESEND_FROM_EMAIL : "";
   const gmail = state.gmail ? { address: state.gmail.address, aliases: state.gmail.aliases, from: state.gmail.from } : null;
-  return { ...safe, unibox: { read: markers.read || [], starred }, gmail, gmailConfigured: Boolean(gmailClient()), connection: state.connection ? connection : null, ai: { ...ai, ready: Boolean(key || process.env.GROQ_API_KEY || process.env.OPENROUTER_API_KEY) }, email: { ...email, saved: Boolean(emailKey), envFallback, effectiveFrom } };
+  return { ...safe, workflowRuns: isOwner() ? (workflowRuns || []).map(({ id, automationId, status, createdAt, error }) => ({ id, automationId, status, createdAt, error })) : [], unibox: { read: markers.read || [], starred }, gmail, gmailConfigured: Boolean(gmailClient()), connection: state.connection ? connection : null, ai: { ...ai, ready: Boolean(key || process.env.GROQ_API_KEY || process.env.OPENROUTER_API_KEY) }, email: { ...email, saved: Boolean(emailKey), envFallback, effectiveFrom } };
 }
 
 // Short-lived, bounded snapshots let a polling browser request only changes. Each
@@ -765,6 +773,13 @@ function phoneKey(value) {
   const digits = String(value || "").replace(/[\s,;]*(?:ext\.?|extension|x|#)\s*\d+\s*$/i, "").replace(/\D/g, "").slice(-15);
   return digits.length === 11 && digits[0] === "1" ? digits.slice(1) : digits;
 }
+// All lead entry points use the same phone matching and workspace suppression rules.
+function leadForPhone(state, key) {
+  return state.leads.find((lead) => phoneKey(lead.phone) === key);
+}
+function phoneIsSuppressed(state, key) {
+  return state.dncNumbers.includes(key) || state.leads.some((lead) => lead.dnc && phoneKey(lead.phone) === key);
+}
 function extensionDigits(value) {
   return String(value || "").replace(/\D/g, "").slice(0, 10);
 }
@@ -777,11 +792,27 @@ const callOutcomes = ["Interested", "Meeting booked", "Callback", "Maybe later",
 // The workspace's automations, as sent by the Automations page: a trigger (with the campaigns it listens to, none
 // meaning any) and a graph of nodes, n8n style. Each connection goes from a node's output ("out", or "yes"/"no" on an
 // If) to another node; an output can feed several nodes, and every connected branch runs.
-const automationTriggers = ["lead", "outcome", "voicemail", "transcribed", "qualified", "sms_received"];
+const automationTriggers = ["lead", "outcome", "voicemail", "transcribed", "qualified", "sms_received", "manual", "schedule"];
 const triggersOf = (item) => Array.isArray(item?.triggers) && item.triggers.length ? [...new Set(item.triggers.filter((trigger) => automationTriggers.includes(trigger)))] : [automationTriggers.includes(item?.trigger) ? item.trigger : "lead"];
 const conditionOps = ["is", "is not", "contains", "is empty", "is not empty"];
 const flowPorts = ["out", "yes", "no"];
 function cleanStep(step, trigger) {
+  if (trigger === "schedule") trigger = "manual";
+  if (trigger === "manual" && step?.type === "set" && typeof step.json === "string" && step.json.length <= 10000) return { type: "set", json: step.json };
+  if (trigger === "manual" && step?.type === "filter" && typeof step.field === "string" && typeof step.value === "string" && step.field.length <= 200 && step.value.length <= 1000 && ["equals", "notEquals", "exists"].includes(step.operator)) return { type: "filter", field: step.field, operator: step.operator, value: step.value };
+  if (trigger === "manual" && step?.type === "get_leads" && typeof step.campaignsField === "string" && /^[\w.-]{1,200}$/.test(step.campaignsField)) return { type: "get_leads", campaignsField: step.campaignsField };
+  if (trigger === "manual" && step?.type === "campaign_report" && typeof step.campaignsField === "string" && /^[\w.-]{1,200}$/.test(step.campaignsField)) return { type: "campaign_report", campaignsField: step.campaignsField };
+  if (trigger === "manual" && step?.type === "split" && typeof step.field === "string" && /^[\w.-]{1,200}$/.test(step.field)) return { type: "split", field: step.field };
+  if (trigger === "manual" && step?.type === "collect") return { type: "collect" };
+  if (trigger === "manual" && step?.type === "map_fields" && typeof step.json === "string" && step.json.length <= 10000) return { type: "map_fields", json: step.json };
+  if (trigger === "manual" && step?.type === "import_leads" && typeof step.campaign === "string" && step.campaign.length <= 160) return { type: "import_leads", campaign: campaignName(step.campaign) };
+  if (trigger === "manual" && step?.type === "stage_leads" && leadStages.includes(step.stage)) return { type: "stage_leads", stage: step.stage };
+  if (trigger === "manual" && step?.type === "suppress_leads") return { type: "suppress_leads" };
+  if (trigger === "manual" && step?.type === "send_text" && typeof step.text === "string" && step.text.length <= 1600) return { type: "send_text", text: step.text };
+  if (trigger === "manual" && step?.type === "send_email" && typeof step.to === "string" && step.to.length <= 200 && typeof step.subject === "string" && step.subject.length <= 200 && typeof step.body === "string" && step.body.length <= 10000) return { type: "send_email", to: step.to, subject: step.subject, body: step.body };
+  if (trigger === "manual" && step?.type === "drip" && Number.isInteger(step.batchSize) && step.batchSize >= 1 && step.batchSize <= 1000 && Number.isInteger(step.minMinutes) && Number.isInteger(step.maxMinutes) && step.minMinutes >= 1 && step.maxMinutes >= step.minMinutes && step.maxMinutes <= 10080) return { type: "drip", batchSize: step.batchSize, minMinutes: step.minMinutes, maxMinutes: step.maxMinutes };
+  if (trigger === "manual" && step?.type === "apify" && typeof step.actor === "string" && (!step.actor || /^[A-Za-z0-9_-]{1,100}(?:~[A-Za-z0-9_-]{1,100})?$/.test(step.actor)) && Number.isInteger(step.maxItems) && step.maxItems >= 1 && step.maxItems <= 1000 && Number.isFinite(step.maxTotalChargeUsd) && step.maxTotalChargeUsd > 0 && step.maxTotalChargeUsd <= 1000) return { type: "apify", actor: step.actor, maxItems: step.maxItems, maxTotalChargeUsd: step.maxTotalChargeUsd };
+  if (trigger === "manual") return null;
   if (step?.type === "if") return { type: "if", field: cleanText(step.field, 180), op: conditionOps.includes(step.op) ? step.op : "is", value: cleanText(step.value, 200) };
   if (step?.type === "say" && trigger === "lead") return { type: "say", text: cleanText(step.text, 1000) };
   if (step?.type === "play" && trigger === "voicemail") return { type: "play", recordingId: /^vm_\w+$/.test(step.recordingId || "") ? step.recordingId : "" };
@@ -839,7 +870,7 @@ function cleanAutomations(list) {
       const port = flowPorts.includes(edge?.port) ? edge.port : "out";
       // Only an If has yes/no; nothing connects into the trigger, to itself, twice, or back into a loop.
       if (!source || !target || target.id === "trigger" || source.id === target.id) continue;
-      if ((source.step?.type === "if") !== (port !== "out")) continue;
+      if ((source.step?.type === "if" || source.step?.type === "filter") !== (port !== "out")) continue;
       if (edges.some((entry) => entry.from === source.id && entry.port === port && entry.to === target.id)) continue;
       if (flowReaches(edges, target.id, source.id)) continue;
       edges.push({ from: source.id, port, to: target.id });
@@ -850,6 +881,7 @@ function cleanAutomations(list) {
       on: item?.on !== false,
       trigger,
       triggers,
+      ...(trigger === "schedule" ? { schedule: { cron: String(item.schedule?.cron || "").slice(0, 100), timezone: String(item.schedule?.timezone || "UTC").slice(0, 80) } } : {}),
       campaigns: (Array.isArray(item?.campaigns) ? item.campaigns : []).map(campaignName).filter(Boolean).slice(0, 50),
       ...(triggers.some((value) => value === "outcome" || value === "transcribed") ? { outcomes: (Array.isArray(item?.outcomes) ? item.outcomes : []).filter((outcome) => callOutcomes.includes(outcome)) } : {}),
       nodes,
@@ -944,6 +976,29 @@ function importedLeadRows(rows) {
       details,
     };
   });
+}
+// Shared by CSV and workflow imports. Mutates only the supplied workspace state.
+function importLeadBatch(state, rows, tag) {
+  const imported = importedLeadRows(rows);
+  const known = new Map(state.leads.map((lead) => [phoneKey(lead.phone), lead]));
+  const suppressed = new Set([...state.dncNumbers, ...state.leads.filter((lead) => lead.dnc).map((lead) => phoneKey(lead.phone))]);
+  let duplicates = 0, tagged = 0, invalid = 0;
+  const created = [];
+  for (const candidate of imported) {
+    const key = phoneKey(candidate.phone);
+    if (key.length < 7) { invalid++; continue; }
+    if (known.has(key)) {
+      duplicates++;
+      const existing = known.get(key);
+      if (tag && !existing.campaigns.includes(tag)) { existing.campaigns.push(tag); tagged++; }
+      continue;
+    }
+    const dnc = suppressed.has(key);
+    const lead = { id: `lead_${Date.now()}_${randomBytes(3).toString("hex")}`, ...candidate, status: dnc ? "Lost" : candidate.status, ...(candidate.status === "Follow-up" && !dnc ? { followUpSince: new Date().toISOString() } : {}), campaigns: tag ? [tag] : [], dnc, note: dnc ? "Do not call: matched the workspace suppression list." : candidate.note, due: dnc ? "Suppressed" : ["Won", "Lost"].includes(candidate.status) ? candidate.status : "Unscheduled" };
+    created.push(lead); known.set(key, lead);
+  }
+  state.leads.unshift(...created);
+  return { imported: created.length, duplicates, invalid, tagged };
 }
 function encryptionKey() {
   const secret = process.env.OPEN_DIALER_ENCRYPTION_KEY;
@@ -1262,6 +1317,7 @@ async function sendPlainEmail(config, to, subject, text, richHtml = "", copies =
   const html = richHtml ? `<div style="font-family:system-ui,sans-serif;font-size:15px;line-height:1.5;color:#111">${richHtml}</div>` : `<div style="font-family:system-ui,sans-serif;font-size:15px;line-height:1.5;color:#111">${text.split(/\n{2,}/).map((part) => `<p>${escapeHtml(part).replace(/\n/g, "<br>")}</p>`).join("")}</div>`;
   const response = await fetch("https://api.resend.com/emails", {
     method: "POST",
+    signal: AbortSignal.timeout(30000),
     headers: { authorization: `Bearer ${config.key}`, "content-type": "application/json" },
     body: JSON.stringify({ from: config.from, to: [to], ...(copies.cc?.length ? { cc: copies.cc } : {}), ...(copies.bcc?.length ? { bcc: copies.bcc } : {}), subject, html, text }),
   });
@@ -1269,10 +1325,11 @@ async function sendPlainEmail(config, to, subject, text, richHtml = "", copies =
     const detail = await response.json().catch(() => ({}));
     throw new Error(`Resend: ${detail.message || response.status}`);
   }
+  return response.json().catch(() => ({}));
 }
 
 async function gmailRequest(path, token, options = {}) {
-  const response = await fetch(`https://gmail.googleapis.com/gmail/v1/users/me${path}`, { ...options, headers: { authorization: `Bearer ${token}`, ...(options.headers || {}) } });
+  const response = await fetch(`https://gmail.googleapis.com/gmail/v1/users/me${path}`, { ...options, signal: options.signal || AbortSignal.timeout(30000), headers: { authorization: `Bearer ${token}`, ...(options.headers || {}) } });
   const data = await response.json().catch(() => ({}));
   if (!response.ok) throw new Error(`Gmail: ${data.error?.message || response.status}`);
   return data;
@@ -1280,7 +1337,7 @@ async function gmailRequest(path, token, options = {}) {
 async function gmailToken(refreshToken) {
   const client = gmailClient();
   if (!client) throw new Error("Gmail is not configured on this server.");
-  const response = await fetch("https://oauth2.googleapis.com/token", { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, body: new URLSearchParams({ client_id: client.id, client_secret: client.secret, refresh_token: unseal(refreshToken), grant_type: "refresh_token" }) });
+  const response = await fetch("https://oauth2.googleapis.com/token", { method: "POST", signal: AbortSignal.timeout(30000), headers: { "content-type": "application/x-www-form-urlencoded" }, body: new URLSearchParams({ client_id: client.id, client_secret: client.secret, refresh_token: unseal(refreshToken), grant_type: "refresh_token" }) });
   const data = await response.json().catch(() => ({}));
   if (!response.ok || !data.access_token) throw new Error("Gmail connection expired. Reconnect it in Settings → Email.");
   return data.access_token;
@@ -1562,6 +1619,313 @@ async function runTranscribed(sid) {
     if (!target?.transcript || features(fresh).saveTranscripts) return false;
     delete target.transcript;
   });
+}
+// Data workflows execute against a private snapshot; callers commit only after success.
+function prepareDataGraph(clean) {
+  return { nodes: clean.nodes.map((node) => {
+    if (node.id === "trigger") return { id: node.id, type: "manual" };
+    if (node.step.type === "set") return { id: node.id, type: "set", values: JSON.parse(node.step.json) };
+    if (node.step.type === "get_leads") return { id: node.id, type: "get_leads", campaignsField: node.step.campaignsField };
+    if (node.step.type === "campaign_report") return { id: node.id, type: "campaign_report", campaignsField: node.step.campaignsField };
+    if (node.step.type === "split") return { id: node.id, type: "split", field: node.step.field };
+    if (node.step.type === "collect") return { id: node.id, type: "collect" };
+    if (node.step.type === "map_fields") return { id: node.id, type: "map_fields", fields: JSON.parse(node.step.json) };
+    if (node.step.type === "import_leads") return { id: node.id, type: "import_leads", campaign: node.step.campaign };
+    if (node.step.type === "stage_leads") return { id: node.id, type: "stage_leads", stage: node.step.stage };
+    if (node.step.type === "suppress_leads") return { id: node.id, type: "suppress_leads" };
+    if (node.step.type === "send_text") return { id: node.id, type: "send_text", text: node.step.text };
+    if (node.step.type === "send_email") return { id: node.id, ...node.step };
+    if (node.step.type === "drip") return { id: node.id, ...node.step };
+    if (node.step.type === "apify") return { id: node.id, ...node.step };
+    return { id: node.id, type: "filter", field: node.step.field, operator: node.step.operator, value: node.step.operator === "exists" ? null : JSON.parse(node.step.value) };
+  }), edges: clean.edges };
+}
+function dataWorkflowHandlers(workspace, markChanged) {
+  return { ...dataNodeHandlers, campaign_report: (items, node) => campaignReport(items, node, workspace), stage_leads: (items, node) => {
+    const ids = new Set(items.map((item) => item.id));
+    if (ids.has(undefined) || ids.size > 1000) throw new Error("Stage changes require lead IDs.");
+    const byId = new Map(workspace.leads.map((lead) => [lead.id, lead]));
+    const suppressed = new Set([...workspace.dncNumbers, ...workspace.leads.filter((lead) => lead.dnc).map((lead) => phoneKey(lead.phone))]);
+    let updated = 0, skipped = 0;
+    for (const id of ids) {
+      const lead = byId.get(id);
+      if (!lead || lead.dnc || suppressed.has(phoneKey(lead.phone))) { skipped++; continue; }
+      enterStage(lead, node.stage);
+      if (["Won", "Lost"].includes(node.stage)) lead.due = node.stage;
+      else if (["Won", "Lost"].includes(lead.due)) lead.due = "Unscheduled";
+      updated++;
+    }
+    if (updated) { markChanged(); activity(workspace, "Automation updated stages", `${updated} leads moved to ${node.stage}`); }
+    return { out: [{ updated, skipped }] };
+  }, suppress_leads: (items) => {
+    const keys = new Set(items.map((item) => phoneKey(item.phone)).filter((key) => key.length >= 7));
+    if (keys.size !== items.length || keys.size > 1000) throw new Error("Do Not Call requires unique valid phone numbers.");
+    workspace.dncNumbers = [...new Set([...workspace.dncNumbers, ...keys])];
+    let matched = 0;
+    for (const lead of workspace.leads) if (keys.has(phoneKey(lead.phone))) { lead.dnc = true; lead.status = "Lost"; lead.due = "Suppressed"; lead.note = "Do not call: matched the workspace suppression list."; matched++; }
+    if (keys.size) { markChanged(); activity(workspace, "Automation updated DNC", `${keys.size} numbers suppressed`); }
+    return { out: [{ suppressed: keys.size, matched }] };
+  }, import_leads: (items, node) => {
+    if (!node.campaign) throw new Error("Choose a campaign for lead import.");
+    const summary = importLeadBatch(workspace, items, node.campaign);
+    if (summary.imported || summary.tagged) { markChanged(); activity(workspace, "Automation imported leads", `${summary.imported} added to ${node.campaign}; ${summary.tagged} existing leads tagged`); }
+    return { out: [summary] };
+  }, get_leads: (items, node) => {
+    const names = new Set();
+    for (const item of items) {
+      const value = node.campaignsField.split(".").reduce((current, key) => current != null && Object.hasOwn(current, key) ? current[key] : undefined, item);
+      if (!Array.isArray(value) || !value.length || value.length > 50 || value.some((name) => typeof name !== "string" || !name.trim() || name.length > 160)) throw new Error("The campaigns input must be a non-empty list of campaign names.");
+      for (const name of value) names.add(name);
+    }
+    const leads = workspace.leads.filter((lead) => Array.isArray(lead.campaigns) && lead.campaigns.some((name) => names.has(name)));
+    if (leads.length > 1000) throw new Error("More than 1,000 leads matched. Choose fewer campaigns.");
+    return { out: leads };
+  } };
+}
+async function executeDataWorkflow(clean, workspace) {
+  const graph = prepareDataGraph(clean);
+  let changed = false;
+  const handlers = dataWorkflowHandlers(workspace, () => { changed = true; });
+  let run = createWorkflowRun(graph, "trigger");
+  while (run.queue.length) {
+    if (run.completed.length >= 200 || run.queue.length > 200 || JSON.stringify(run).length > 1_000_000) throw new Error("Workflow is too large to run interactively.");
+    run = await advanceWorkflow(graph, run, handlers);
+  }
+  if (JSON.stringify(run).length > 1_000_000) throw new Error("Workflow results are too large to display.");
+  return { results: run.results || [], changed };
+}
+function nextSchedule(schedule, from = Date.now()) {
+  if (typeof schedule?.cron !== "string" || schedule.cron.trim().split(/\s+/).length !== 5 || typeof schedule.timezone !== "string" || !schedule.timezone) throw new Error("Enter a five-field cron expression and a time zone.");
+  return CronExpressionParser.parse(schedule.cron, { currentDate: new Date(from), tz: schedule.timezone }).next().getTime();
+}
+function queueWorkflow(workspace, item) {
+  workspace.workflowRuns ||= [];
+  if (item.nodes.some((node) => node.step?.type === "apify" && !node.step.actor)) throw new Error("Choose an Apify Actor before running this workflow.");
+  if (workspace.workflowRuns.some((job) => job.automationId === item.id && (job.unresolved || !["completed", "failed", "stopped"].includes(job.status)))) throw new Error("A previous run is still active or needs review. Resolve it before starting another.");
+  if (workspace.workflowRuns.filter((job) => job.unresolved || !["completed", "failed", "stopped"].includes(job.status)).length >= 20) throw new Error("Too many active workflow runs. Stop or resolve existing runs first.");
+  const graph = prepareDataGraph(item);
+  const job = { id: `wf_${randomBytes(12).toString("hex")}`, automationId: item.id, name: item.name, graph, run: createWorkflowRun(graph, "trigger"), status: "running", createdAt: new Date().toISOString() };
+  workspace.workflowRuns = [job, ...workspace.workflowRuns.filter((entry) => entry.unresolved || !["completed", "failed", "stopped"].includes(entry.status)), ...workspace.workflowRuns.filter((entry) => !entry.unresolved && ["completed", "failed", "stopped"].includes(entry.status)).slice(0, 29)];
+  return job;
+}
+function finishWorkflow(workspace, job, status, error = "") {
+  job.status = status;
+  job.finishedAt = new Date().toISOString();
+  if (error) job.error = String(error).slice(0, 300);
+  if (job.pending?.runId) job.providerRunId = job.pending.runId;
+  delete job.graph; delete job.run; delete job.pending;
+  const item = (workspace.automations || []).find((entry) => entry.id === job.automationId);
+  if (item?.schedule?.lastRun?.runId === job.id) item.schedule.lastRun = { ...item.schedule.lastRun, status, ...(error ? { error: job.error } : {}) };
+  activity(workspace, `Automation ${status}`, job.name);
+}
+async function processWorkflowRun(ws, id) {
+  return withJobLock(ws, id, async () => {
+    const token = randomBytes(12).toString("hex");
+    const action = await exclusive(async () => {
+      const state = await readState();
+      const job = (state.workflowRuns || []).find((entry) => entry.id === id);
+      if (!job || !["running", "waiting", "fetching"].includes(job.status)) return null;
+      if (job.status === "waiting" || job.status === "fetching") return { kind: job.status, pending: job.pending, node: job.graph.nodes.find((node) => node.id === job.pending?.nodeId) };
+      if (!job.run.queue.length) { finishWorkflow(state, job, "completed"); await writeState(state); return null; }
+      const oldRun = JSON.stringify(job.run);
+      job.run = settleDurableRun(job.run);
+      const ready = job.run.queue.findIndex((entry) => !entry.drip || (!entry.barrier && entry.drip.nextAt <= Date.now()));
+      if (ready < 0) { if (oldRun !== JSON.stringify(job.run)) await writeState(state); return null; }
+      const node = job.graph.nodes.find((entry) => entry.id === job.run.queue[ready].nodeId);
+      if (node?.type === "send_email") {
+        const delivery = job.run.queue[ready];
+        if (delivery.items.length > 1) { job.run.queue.splice(ready, 1, ...delivery.items.map((item) => ({ ...delivery, items: [item] }))); job.run = settleDurableRun(job.run); await writeState(state); return null; }
+        const to = cleanEmail(node.to);
+        let config;
+        try { config = emailConfig(state); } catch { finishWorkflow(state, job, "failed", "The email connection could not be read."); await writeState(state); return null; }
+        if (!to || !features(state).email || (!state.gmail && !config)) { finishWorkflow(state, job, "failed", "Enter a recipient and connect an email sender."); await writeState(state); return null; }
+        if (state.gmail && !gmailClient()) { finishWorkflow(state, job, "failed", "Gmail is not configured on this server."); await writeState(state); return null; }
+        const matches = state.leads.filter((lead) => Object.values(lead.details || {}).some((value) => cleanEmail(value) === to));
+        if (matches.some((lead) => lead.testOnly || lead.dnc || phoneIsSuppressed(state, phoneKey(lead.phone)))) {
+          job.run.queue.splice(ready, 1); job.run.completed.push(node.id); job.run = settleDurableRun(job.run);
+          activity(state, "Automation email skipped", "Recipient is suppressed"); await writeState(state); return null;
+        }
+        let missing = false;
+        const fill = (source) => source.replace(/\{\{\s*([^{}]+?)\s*\}\}/g, (_, key) => {
+          const path = key.trim();
+          const value = path === "json" ? delivery.items[0] : path.split(".").reduce((current, part) => current != null && Object.hasOwn(current, part) ? current[part] : undefined, delivery.items[0]);
+          if (value == null) { missing = true; return ""; }
+          return typeof value === "object" ? JSON.stringify(value, null, 2) : String(value);
+        });
+        const subject = cleanText(fill(node.subject), 200), body = fill(node.body).slice(0, 10000);
+        if (missing || !subject || !body.trim()) { finishWorkflow(state, job, "failed", "Email subject or body is empty, or an input field is missing."); await writeState(state); return null; }
+        job.run.queue = [delivery, ...job.run.queue.filter((_, index) => index !== ready)];
+        job.emailAttempt = { nodeId: node.id, to, subject, body, startedAt: new Date().toISOString() };
+        job.status = "uncertain"; job.workerToken = token;
+        await writeState(state);
+        return { kind: "email", gmail: state.gmail, config, attempt: job.emailAttempt, token };
+      }
+      if (node?.type === "send_text") {
+        const delivery = job.run.queue[ready];
+        if (delivery.items.length > 1) {
+          job.run.queue.splice(ready, 1, ...delivery.items.map((item) => ({ ...delivery, items: [item] })));
+          job.run = settleDurableRun(job.run);
+          await writeState(state); return null;
+        }
+        const lead = state.leads.find((entry) => entry.id === delivery.items[0]?.id);
+        const to = lead && smsNumber(lead.phone);
+        if (!lead || !to || lead.dnc || lead.testOnly || phoneIsSuppressed(state, phoneKey(lead.phone))) {
+          job.run.queue.splice(ready, 1); job.run.completed.push(node.id); job.run = settleDurableRun(job.run);
+          activity(state, "Automation text skipped", "Lead missing or suppressed");
+          await writeState(state); return null;
+        }
+        if (!features(state).sms || !state.connection?.selectedNumber) { finishWorkflow(state, job, "failed", "Enable text automation and connect a Twilio number."); await writeState(state); return null; }
+        let missing = false;
+        const text = node.text.replace(/\{\{\s*([^{}]+?)\s*\}\}/g, (_, key) => {
+          const name = key.trim();
+          const value = name === "first_name" ? String(lead.name || "").replace(/^(dr|mr|mrs|ms|mx)\.?\s+/i, "").split(/\s+/)[0] : Object.hasOwn(lead, name) ? lead[name] : lead.details?.[name];
+          if (value == null) { missing = true; return ""; }
+          return String(value);
+        }).slice(0, 1600);
+        if (missing || !text.trim()) { finishWorkflow(state, job, "failed", "Text is empty or a referenced lead field is missing."); await writeState(state); return null; }
+        try { unseal(state.connection); } catch { finishWorkflow(state, job, "failed", "The Twilio connection could not be read."); await writeState(state); return null; }
+        job.run.queue = [delivery, ...job.run.queue.filter((_, index) => index !== ready)];
+        job.smsAttempt = prepareSmsAttempt(null, { attemptId: `sms_${randomBytes(8).toString("hex")}`, nodeId: node.id, leadId: lead.id, to, text });
+        job.status = "uncertain"; job.workerToken = token;
+        await writeState(state);
+        return { kind: "sms", connection: state.connection, attempt: job.smsAttempt, token };
+      }
+      if (node?.type === "apify") {
+        const connection = await readBlob(scopedBlob("apify-connection"));
+        if (!connection?.token) { finishWorkflow(state, job, "failed", "Connect Apify before running this workflow."); await writeState(state); return null; }
+        const delivery = job.run.queue[ready];
+        if (delivery.items.length !== 1) { finishWorkflow(state, job, "failed", "Apify needs one input object per run."); await writeState(state); return null; }
+        let secret;
+        try { secret = unseal(connection.token); } catch { finishWorkflow(state, job, "failed", "The Apify token could not be read. Reconnect Apify."); await writeState(state); return null; }
+        job.run.queue = [delivery, ...job.run.queue.filter((_, index) => index !== ready)];
+        Object.assign(job, prepareApifyStart(job, node.id));
+        job.workerToken = token;
+        await writeState(state);
+        return { kind: "start", node, input: delivery.items[0], token: secret, marker: job.pending.startedAt };
+      }
+      const snapshot = structuredClone(state);
+      const next = snapshot.workflowRuns.find((entry) => entry.id === id);
+      try {
+        if (next.run.completed.length >= 100_000 || JSON.stringify(next.run).length > 2_000_000) throw new Error("Workflow run exceeded its processing limit.");
+        for (let steps = 0; steps < 20 && next.run.queue.length; steps++) {
+          const readyIndex = next.run.queue.findIndex((entry) => !entry.drip || (!entry.barrier && entry.drip.nextAt <= Date.now()));
+          if (readyIndex < 0 || ["apify", "send_text", "send_email"].includes(next.graph.nodes.find((entry) => entry.id === next.run.queue[readyIndex].nodeId)?.type)) break;
+          if (next.run.completed.length >= 100_000 || JSON.stringify(next.run).length > 2_000_000) throw new Error("Workflow run exceeded its processing limit.");
+          next.run = await advanceDurableWorkflow(next.graph, next.run, dataWorkflowHandlers(snapshot, () => {}));
+        }
+        if (!next.run.queue.length) finishWorkflow(snapshot, next, "completed");
+        await writeState(snapshot);
+      } catch (error) { finishWorkflow(state, job, "failed", error.message); await writeState(state); }
+      return null;
+    });
+    if (!action) return;
+    if (action.kind === "email") {
+      try {
+        const sent = action.gmail ? await sendGmail(action.gmail, action.attempt.to, action.attempt.subject, action.attempt.body) : await sendPlainEmail(action.config, action.attempt.to, action.attempt.subject, action.attempt.body);
+        await updateState((state) => {
+          const job = (state.workflowRuns || []).find((entry) => entry.id === id);
+          if (!job || job.emailAttempt?.startedAt !== action.attempt.startedAt || !(job.status === "uncertain" && job.workerToken === action.token || job.status === "stopped" && job.unresolved)) return false;
+          if (sent?.id) { state.messages ||= []; const provider = action.gmail ? "gmail" : "resend"; const sid = `${provider}:${sent.id}`; const matches = state.leads.filter((lead) => Object.values(lead.details || {}).some((value) => cleanEmail(value) === action.attempt.to)); if (!state.messages.some((message) => message.sid === sid)) state.messages.unshift({ sid, channel: "email", provider, threadId: action.gmail ? sent.threadId : "", from: action.attempt.to, sender: action.gmail?.from || action.config?.from || "", subject: action.attempt.subject, leadId: matches.length === 1 ? matches[0].id : "", body: action.attempt.body, at: new Date().toISOString(), mediaCount: 0, direction: "outgoing" }); }
+          if (job.status === "stopped") { job.emailAttempt.submitted = true; return true; }
+          const delivery = job.run.queue[0];
+          job.run.queue = [...job.run.queue.slice(1), ...routeNodeOutputs(job.graph, action.attempt.nodeId, { out: delivery.items }).map((entry) => ({ ...entry, ...(delivery.barriers?.length ? { barriers: delivery.barriers } : {}) }))];
+          job.run = settleDurableRun(job.run);
+          job.run.completed.push(action.attempt.nodeId); job.status = "running"; delete job.emailAttempt;
+          return true;
+        });
+      } catch { /* Delivery may have succeeded; never resend automatically. */ }
+      return;
+    }
+    if (action.kind === "sms") {
+      try {
+        const sent = await twilioRequest(action.connection, "/Messages.json", smsSendParams(action.attempt.to, action.connection.selectedNumber, action.attempt.text), 30_000);
+        await updateState((state) => {
+          const job = (state.workflowRuns || []).find((entry) => entry.id === id);
+          if (!job || job.smsAttempt?.attemptId !== action.attempt.attemptId || !(job.status === "uncertain" && job.workerToken === action.token || job.status === "stopped" && job.unresolved)) return false;
+          const confirmed = confirmSmsSubmitted(job.smsAttempt, action.attempt.attemptId, sent.sid);
+          state.messages ||= [];
+          if (!state.messages.some((message) => message.sid === sent.sid)) state.messages.unshift({ sid: sent.sid, from: confirmed.to, leadId: confirmed.leadId, body: confirmed.text, at: new Date().toISOString(), mediaCount: 0, direction: "outgoing", status: sent.status || "queued", statusTracking: true });
+          if (job.status === "stopped") { job.smsAttempt = confirmed; return true; }
+          const delivery = job.run.queue[0];
+          const next = routeNodeOutputs(job.graph, confirmed.nodeId, { out: delivery.items }).map((entry) => ({ ...entry, ...(delivery.barriers?.length ? { barriers: delivery.barriers } : {}) }));
+          job.run.queue = [...job.run.queue.slice(1), ...next]; job.run.completed.push(confirmed.nodeId); job.run = settleDurableRun(job.run); job.status = "running"; delete job.smsAttempt;
+          return true;
+        });
+      } catch { /* Delivery may have succeeded; never resend automatically. */ }
+      return;
+    }
+    if (action.kind === "start") {
+      try {
+        const started = await startActor({ token: action.token, actor: action.node.actor, input: action.input, maxItems: action.node.maxItems, maxTotalChargeUsd: action.node.maxTotalChargeUsd });
+        await updateState((state) => { const job = (state.workflowRuns || []).find((entry) => entry.id === id); if (!job || job.pending?.startedAt !== action.marker) return false; if (job.status === "stopped" && job.unresolved) { job.pending.runId = started.runId; job.pending.datasetId = started.datasetId; job.providerRunId = started.runId; return true; } if (job.status !== "uncertain" || job.workerToken !== token) return false; Object.assign(job, confirmApifyStart(job, started)); return true; });
+      } catch (error) {
+        // The response may be lost after acceptance. Keep the durable uncertainty,
+        // but expose an HTTP status (never the provider body or token) when known.
+        await updateState((state) => { const job = (state.workflowRuns || []).find((entry) => entry.id === id); if (!job || job.status !== "uncertain" || job.workerToken !== token || job.pending?.startedAt !== action.marker) return false; job.error = Number.isInteger(error.status) ? `Apify start returned HTTP ${error.status}; check Apify before retrying.` : "Apify start could not be confirmed; check Apify before retrying."; return true; });
+      }
+      return;
+    }
+    const connection = await readBlob(scopedBlob("apify-connection"));
+    if (!connection?.token) { await updateState((state) => { const job = (state.workflowRuns || []).find((entry) => entry.id === id); if (!job || !["waiting", "fetching"].includes(job.status) || job.error === "Reconnect Apify to check this run.") return false; job.error = "Reconnect Apify to check this run."; return true; }); return; }
+    try {
+      const secret = unseal(connection.token);
+      if (action.kind === "waiting") {
+        const status = await getActorRun({ token: secret, runId: action.pending.runId });
+        await updateState((state) => { const job = (state.workflowRuns || []).find((entry) => entry.id === id); if (!job || job.status !== "waiting" || job.pending?.runId !== action.pending.runId) return false; Object.assign(job, applyApifyStatus(job, status)); if (job.status === "failed") finishWorkflow(state, job, "failed", job.error); else delete job.error; return true; });
+      } else {
+        const items = await getDatasetItems({ token: secret, datasetId: action.pending.datasetId, limit: action.node.maxItems });
+        await updateState((state) => { const job = (state.workflowRuns || []).find((entry) => entry.id === id); if (!job || job.status !== "fetching" || job.pending?.runId !== action.pending.runId) return false; Object.assign(job, applyApifyDataset(job, job.graph, items)); job.run = settleDurableRun(job.run); job.providerRunId = action.pending.runId; delete job.pending; delete job.error; return true; });
+      }
+    } catch (error) { await updateState((state) => { const job = (state.workflowRuns || []).find((entry) => entry.id === id); if (!job || !["waiting", "fetching"].includes(job.status)) return false; if (action.kind === "fetching" && isPermanentDatasetError(error)) { finishWorkflow(state, job, "failed", error.message); return true; } if (job.error === "Unable to check Apify; retrying.") return false; job.error = "Unable to check Apify; retrying."; return true; }); }
+  });
+}
+let processingWorkflowRuns = false;
+async function processWorkflowRuns() {
+  if (processingWorkflowRuns) return;
+  processingWorkflowRuns = true;
+  try {
+    const accounts = await readAccounts();
+    for (const { id: ws } of accounts.workspaces) await requestContext.run({ ws, locked: false }, async () => {
+      const state = await readState();
+      const jobs = (state.workflowRuns || []).filter((entry) => ["running", "waiting", "fetching"].includes(entry.status) && (!entry.run?.nextAt || entry.run.nextAt <= Date.now())).slice(0, 20);
+      // Each job lock and the workspace lock each hold a database connection.
+      // Keep concurrency low enough for state reads and incoming webhooks too.
+      for (let index = 0; index < jobs.length; index += 2) await Promise.allSettled(jobs.slice(index, index + 2).map((job) => processWorkflowRun(ws, job.id).catch(() => console.error(`[open-dialer] Workflow worker failed (${ws}, ${job.id}).`))));
+    }).catch((error) => console.error(`[open-dialer] Workflow workspace (${ws}): ${error.message}`));
+  } finally { processingWorkflowRuns = false; }
+}
+// Enqueue data workflows independently of email synchronization.
+let enqueueingWorkflows = false;
+async function enqueueDueWorkflows() {
+  if (enqueueingWorkflows) return;
+  enqueueingWorkflows = true;
+  try {
+  const accounts = await readAccounts();
+  for (const { id: ws } of accounts.workspaces) await requestContext.run({ ws, locked: false }, async () => {
+        await exclusive(async () => {
+          const fresh = await readState();
+          const dueIds = (fresh.automations || []).filter((entry) => entry.trigger === "schedule" && entry.on && Number.isFinite(entry.schedule?.nextAt) && entry.schedule.nextAt <= Date.now()).map((entry) => entry.id);
+          for (const id of dueIds) {
+            const item = fresh.automations.find((entry) => entry.id === id);
+            const snapshot = structuredClone(fresh);
+            const target = snapshot.automations.find((entry) => entry.id === item.id);
+            try {
+              const job = queueWorkflow(snapshot, target);
+              target.schedule.nextAt = nextSchedule(target.schedule);
+              target.schedule.lastRun = { at: new Date().toISOString(), status: "running", runId: job.id };
+              activity(snapshot, "Scheduled automation started", target.name);
+              await writeState(snapshot);
+              Object.assign(fresh, snapshot);
+            } catch (error) {
+              item.schedule.nextAt = nextSchedule(item.schedule);
+              item.schedule.lastRun = { at: new Date().toISOString(), status: "failed", error: String(error.message || "Workflow failed").slice(0, 300) };
+              activity(fresh, "Scheduled automation failed", item.name);
+              await writeState(fresh);
+            }
+          }
+        });
+  }).catch((error) => console.error(`[open-dialer] Schedule (${ws}): ${error.message}`));
+  } finally { enqueueingWorkflows = false; }
 }
 // The minute ticker: picks up automations whose Wait is over, in every workspace.
 const activeScheduledJobs = new Set();
@@ -1900,6 +2264,8 @@ void refreshIncomingRouting().catch((error) => console.error(`[open-dialer] Inco
 setInterval(() => void refreshIncomingRouting().catch((error) => console.error(`[open-dialer] Incoming routing: ${error.message}`)), 60_000);
 // Automations that are waiting (a Wait step) carry on once a minute when they're due.
 setInterval(() => void runDueJobs().catch((error) => console.error(`[open-dialer] ${error.message}`)), 60_000);
+setInterval(() => void enqueueDueWorkflows().catch((error) => console.error(`[open-dialer] Scheduler: ${error.message}`)), 60_000);
+setInterval(() => void processWorkflowRuns().catch((error) => console.error(`[open-dialer] Workflow worker: ${error.message}`)), 15_000);
 
 async function route(req, res, url) {
     if (url.pathname === "/api/twilio/voice/sms-status" && req.method === "POST") {
@@ -1929,6 +2295,7 @@ async function route(req, res, url) {
       if (!state.connection || !validTwilioSignature(req, params, state.connection) || params.AccountSid !== state.connection.accountSid) return json(res, 403, { error: "Invalid Twilio signature." });
       const sid = String(params.MessageSid || "");
       if (!/^SM[0-9a-f]{32}$/i.test(sid) || !state.connection.selectedNumber || phoneKey(params.To) !== phoneKey(state.connection.selectedNumber)) return json(res, 400, { error: "Unknown incoming number or message." });
+      const optOut = /^(STOP|STOPALL|UNSUBSCRIBE|CANCEL|END|QUIT)\s*$/i.test(String(params.Body || "").trim()) || String(params.OptOutType || "").toUpperCase() === "STOP";
       const incoming = await updateState((fresh) => {
         fresh.messages ||= [];
         if (fresh.messages.some((message) => message.sid === sid)) return false;
@@ -1937,9 +2304,15 @@ async function route(req, res, url) {
         const campaign = fresh.messages.find((item) => item.channel !== "email" && item.campaign && phoneKey(item.from) === phoneKey(from))?.campaign || "";
         const message = { sid, from, leadId: matches.length === 1 ? matches[0].id : "", campaign, body: String(params.Body || "").slice(0, 1600), at: new Date().toISOString(), mediaCount: Math.min(10, Math.max(0, Number(params.NumMedia) || 0)) };
         fresh.messages.unshift(message);
+        if (optOut && phoneKey(from).length >= 7) {
+          const key = phoneKey(from);
+          fresh.dncNumbers = [...new Set([...fresh.dncNumbers, key])];
+          for (const lead of matches) { lead.dnc = true; lead.status = "Lost"; lead.due = "Suppressed"; lead.note = "Do not call: the contact opted out by text."; }
+          activity(fresh, "Text opt-out", "Incoming number added to Do Not Call");
+        }
         return message;
       });
-      if (incoming?.leadId && !/^(STOP|STOPALL|UNSUBSCRIBE|CANCEL|END|QUIT)\s*$/i.test(incoming.body.trim())) await runTrigger("sms_received", incoming.leadId, { message: incoming.body }).catch((error) => console.error(`[open-dialer] Incoming text automation: ${error.message}`));
+      if (incoming?.leadId && !optOut) await runTrigger("sms_received", incoming.leadId, { message: incoming.body }).catch((error) => console.error(`[open-dialer] Incoming text automation: ${error.message}`));
       return twiml(res, '<?xml version="1.0" encoding="UTF-8"?><Response></Response>');
     }
     if (["/api/twilio/voice/incoming", "/api/twilio/voice/incoming-status", "/api/twilio/voice/incoming-result", "/api/twilio/voice/incoming-voicemail", "/api/twilio/voice/incoming-voicemail-end"].includes(url.pathname) && req.method === "POST") {
@@ -2279,13 +2652,28 @@ async function route(req, res, url) {
     const ownerOnly = [
       ["POST", /^\/api\/twilio\/(validate|connection)$/], ["DELETE", /^\/api\/twilio\/connection$/], ["PATCH", /^\/api\/twilio\/connection$/], ["GET", /^\/api\/twilio\/account-check$/],
       ["PATCH", /^\/api\/settings$/], ["PUT", /^\/api\/settings\/fields$/], ["POST", /^\/api\/leads\/(import|delete|assign)$/], ["DELETE", /^\/api\/leads\/[^/]+$/], ["DELETE", /^\/api\/dnc\/[^/]+$/], ["POST", /^\/api\/dnc$/],
-      ["PUT", /^\/api\/campaigns\/script$/], ["POST", /^\/api\/campaigns\/script-pdf$/], ["DELETE", /^\/api\/campaigns\/script-pdf$/], ["PUT", /^\/api\/automations$/], ["POST", /^\/api\/automations\/jobs\/[^/]+\/resolve$/], ["GET", /^\/api\/twilio\/incoming-setup$/], ["POST", /^\/api\/twilio\/incoming-setup$/], ["PATCH", /^\/api\/settings\/features$/], ["PUT", /^\/api\/email\/settings$/], ["DELETE", /^\/api\/email\/settings$/], ["POST", /^\/api\/email\/test$/], ["POST", /^\/api\/voicemails$/], ["PATCH", /^\/api\/voicemails\/[^/]+$/], ["DELETE", /^\/api\/voicemails\/[^/]+$/],
+      ["PUT", /^\/api\/campaigns\/script$/], ["POST", /^\/api\/campaigns\/script-pdf$/], ["DELETE", /^\/api\/campaigns\/script-pdf$/], ["PUT", /^\/api\/automations$/], ["POST", /^\/api\/automations\/run-manual$/], ["POST", /^\/api\/automations\/jobs\/[^/]+\/resolve$/], ["GET", /^\/api\/twilio\/incoming-setup$/], ["POST", /^\/api\/twilio\/incoming-setup$/], ["PATCH", /^\/api\/settings\/features$/], ["PUT", /^\/api\/email\/settings$/], ["DELETE", /^\/api\/email\/settings$/], ["POST", /^\/api\/email\/test$/], ["POST", /^\/api\/voicemails$/], ["PATCH", /^\/api\/voicemails\/[^/]+$/], ["DELETE", /^\/api\/voicemails\/[^/]+$/],
       ["POST", /^\/api\/team$/], ["PATCH", /^\/api\/team\/[^/]+$/], ["DELETE", /^\/api\/team\/[^/]+$/], ["PATCH", /^\/api\/workspace$/],
       ["PUT", /^\/api\/ai\/settings$/], ["DELETE", /^\/api\/ai\/settings$/], ["POST", /^\/api\/ai\/(preview|forget)$/],
+      ["GET", /^\/api\/apify\/connection$/], ["PUT", /^\/api\/apify\/connection$/], ["DELETE", /^\/api\/apify\/connection$/],
+      ["GET", /^\/api\/automations\/runs$/], ["POST", /^\/api\/automations\/runs\/[^/]+\/stop$/],
+      ["POST", /^\/api\/automations\/runs\/[^/]+\/resolve$/],
+      ["POST", /^\/api\/automations\/runs\/[^/]+\/(pause|resume)$/],
       ["POST", /^\/api\/gmail\/(start|sender)$/], ["GET", /^\/api\/gmail\/callback$/], ["DELETE", /^\/api\/gmail\/connection$/],
     ];
     if (!isOwner() && ownerOnly.some(([method, path]) => method === req.method && path.test(url.pathname)))
       return json(res, 403, { error: "Only your company's manager can do that." });
+    if (url.pathname === "/api/apify/connection") {
+      const id = scopedBlob("apify-connection");
+      if (req.method === "GET") return json(res, 200, { configured: Boolean(await readBlob(id)) });
+      if (req.method === "PUT") {
+        const { token } = await getBody(req);
+        if (typeof token !== "string" || token.trim().length < 16 || token.trim().length > 300 || /\s/.test(token.trim())) return json(res, 400, { error: "Enter a valid Apify API token." });
+        await writeBlob(id, { token: seal(token.trim()) });
+        return json(res, 200, { configured: true });
+      }
+      if (req.method === "DELETE") { await writeBlob(id, null); return json(res, 200, { configured: false }); }
+    }
     // App admins (set on the account record) bring on new companies: a workspace plus an invited owner.
     if (url.pathname === "/api/companies" && req.method === "POST") {
       if (!serverRank(currentUser())) return json(res, 403, { error: "Only an Open Dialer admin can add companies." });
@@ -2641,11 +3029,14 @@ async function route(req, res, url) {
     }
     if (url.pathname === "/api/leads" && req.method === "POST") {
       const body = await getBody(req);
-      if (!phoneKey(body.phone))
+      const numberKey = phoneKey(body.phone);
+      if (numberKey.length < 7)
         return json(res, 400, {
-          error: "A lead needs a phone number.",
+          error: "Enter a phone number with at least 7 digits.",
         });
       const state = await readState();
+      if (leadForPhone(state, numberKey)) return json(res, 409, { error: "Another lead already uses that phone number." });
+      const suppressed = phoneIsSuppressed(state, numberKey);
       const lead = {
         id: `lead_${Date.now()}_${randomBytes(3).toString("hex")}`,
         name: body.name?.trim() || "",
@@ -2654,12 +3045,12 @@ async function route(req, res, url) {
         phone: body.phone.trim(),
         extension: extensionDigits(body.extension),
         timezone: body.timezone?.trim() || "Unknown",
-        status: "New",
+        status: suppressed ? "Lost" : "New",
         campaigns: campaignName(body.campaign) ? [campaignName(body.campaign)] : [],
         ...(isOwner() ? {} : { assignedTo: currentUser().id }),
-        dnc: false,
-        note: "Added manually.",
-        due: "Unscheduled",
+        dnc: suppressed,
+        note: suppressed ? "Do not call: matched the workspace suppression list." : "Added manually.",
+        due: suppressed ? "Suppressed" : "Unscheduled",
       };
       applyDetails(lead, body.details);
       state.leads.unshift(lead);
@@ -2769,15 +3160,93 @@ async function route(req, res, url) {
       if (!result) return json(res, 409, { error: "This job is no longer awaiting review or its automation has changed." });
       return json(res, 200, { ok: true });
     }
+    if (url.pathname === "/api/automations/runs" && req.method === "GET") {
+      const state = await readState();
+      return json(res, 200, (state.workflowRuns || []).map(({ id, automationId, name, status, error, createdAt, pending, providerRunId, unresolved, smsAttempt, emailAttempt }) => ({ id, automationId, name, status, error, createdAt, unresolved: Boolean(unresolved), ...(smsAttempt ? { channel: "text" } : emailAttempt ? { channel: "email" } : {}), ...(pending?.runId || providerRunId ? { providerRunId: pending?.runId || providerRunId } : {}) })));
+    }
+    const stopWorkflow = url.pathname.match(/^\/api\/automations\/runs\/(wf_[a-f0-9]+)\/stop$/);
+    const pauseWorkflow = url.pathname.match(/^\/api\/automations\/runs\/(wf_[a-f0-9]+)\/(pause|resume)$/);
+    if (pauseWorkflow && req.method === "POST") {
+      const result = await updateState((state) => {
+        const job = (state.workflowRuns || []).find((entry) => entry.id === pauseWorkflow[1]);
+        if (!job || (pauseWorkflow[2] === "pause" ? job.status !== "running" : job.status !== "paused")) return false;
+        if (pauseWorkflow[2] === "pause") { job.status = "paused"; job.pausedAt = Date.now(); }
+        else {
+          const elapsed = Math.max(0, Date.now() - (job.pausedAt || Date.now()));
+          for (const entry of job.run.queue) if (entry.drip && !entry.barrier) entry.drip.nextAt += elapsed;
+          job.run = settleDurableRun(job.run);
+          delete job.pausedAt; job.status = "running";
+        }
+        return true;
+      });
+      return result ? json(res, 200, { ok: true }) : json(res, 409, { error: "This run cannot be paused or resumed right now." });
+    }
+    if (stopWorkflow && req.method === "POST") {
+      const result = await updateState((state) => {
+        const job = (state.workflowRuns || []).find((entry) => entry.id === stopWorkflow[1]);
+        if (!job || ["completed", "failed", "stopped"].includes(job.status)) return false;
+        if (["uncertain", "waiting", "fetching"].includes(job.status)) job.unresolved = true;
+        job.workerToken = randomBytes(12).toString("hex");
+        job.status = "stopped"; job.finishedAt = new Date().toISOString();
+        const item = (state.automations || []).find((entry) => entry.id === job.automationId);
+        if (item?.schedule?.lastRun?.runId === job.id) item.schedule.lastRun = { ...item.schedule.lastRun, status: "stopped" };
+        activity(state, "Automation stopped", job.name);
+        return true;
+      });
+      return result ? json(res, 200, { ok: true }) : json(res, 409, { error: "That run has already finished." });
+    }
+    const resolveWorkflow = url.pathname.match(/^\/api\/automations\/runs\/(wf_[a-f0-9]+)\/resolve$/);
+    if (resolveWorkflow && req.method === "POST") {
+      const { action } = await getBody(req);
+      const result = await withJobLock(currentWorkspace(), resolveWorkflow[1], () => updateState((state) => {
+        const job = (state.workflowRuns || []).find((entry) => entry.id === resolveWorkflow[1]);
+        if (job?.status === "uncertain" && action === "continue" && (job.smsAttempt || job.emailAttempt)) {
+          const attempt = job.smsAttempt || job.emailAttempt, delivery = job.run?.queue?.[0];
+          if (!delivery || delivery.nodeId !== attempt.nodeId) return false;
+          const next = routeNodeOutputs(job.graph, attempt.nodeId, { out: delivery.items }).map((entry) => ({ ...entry, ...(delivery.barriers?.length ? { barriers: delivery.barriers } : {}) }));
+          job.run.queue = [...job.run.queue.slice(1), ...next]; job.run.completed.push(attempt.nodeId); job.run = settleDurableRun(job.run);
+          job.workerToken = randomBytes(12).toString("hex"); job.status = "running"; delete job.smsAttempt; delete job.emailAttempt;
+          activity(state, "Automation reviewed", `${job.name} · continued without resending`); return true;
+        }
+        if (!job || job.status !== "stopped" || !job.unresolved) return false;
+        delete job.unresolved; activity(state, "Automation reviewed", job.name); return true;
+      }));
+      return result ? json(res, 200, { ok: true }) : json(res, 409, { error: "That run no longer needs review." });
+    }
+    if (url.pathname === "/api/automations/run-manual" && req.method === "POST") {
+      const { automation } = await getBody(req);
+      const original = flowGraph(automation);
+      if (automation?.trigger !== "manual" || triggersOf(automation).some((trigger) => trigger !== "manual") || original.nodes.some((node) => node.id !== "trigger" && !cleanStep(node.step, "manual"))) return json(res, 400, { error: "Only manual data workflows can run here." });
+      const clean = cleanAutomations([automation])[0];
+      if (clean.nodes.length !== original.nodes.length || clean.edges.length !== original.edges.length) return json(res, 400, { error: "Check the workflow connections before running." });
+      try {
+        const workspace = await readState();
+        if (clean.nodes.some((node) => ["apify", "drip", "send_text", "send_email"].includes(node.step?.type))) {
+          const job = queueWorkflow(workspace, clean);
+          await writeState(workspace);
+          return json(res, 202, { runId: job.id });
+        }
+        const result = await executeDataWorkflow(clean, workspace);
+        if (result.changed) await writeState(workspace);
+        return json(res, 200, { results: result.results });
+      } catch (error) { return json(res, 400, { error: error instanceof SyntaxError ? "Enter valid JSON in each Set values and filter value field." : error.message }); }
+    }
     if (url.pathname === "/api/automations" && req.method === "PUT") {
       const { automations } = await getBody(req);
       if (!Array.isArray(automations)) return json(res, 400, { error: "Send the automations list." });
       for (const item of automations) {
         const triggers = triggersOf(item);
-        if (!triggers.length || flowGraph(item).nodes.some((node) => node.id !== "trigger" && triggers.some((trigger) => !cleanStep(node.step, trigger)))) return json(res, 400, { error: "Some actions aren't available for every selected trigger. Remove the incompatible action or trigger first." });
+        if (!triggers.length || (triggers.some((trigger) => trigger === "manual" || trigger === "schedule") && triggers.length !== 1) || flowGraph(item).nodes.some((node) => node.id !== "trigger" && triggers.some((trigger) => !cleanStep(node.step, trigger)))) return json(res, 400, { error: "Some actions aren't available for every selected trigger. Remove the incompatible action or trigger first." });
+        if (item.trigger === "schedule" && item.on) { try { nextSchedule(item.schedule); } catch { return json(res, 400, { error: "Enter a valid five-field schedule and time zone before turning it on." }); } }
       }
       const saved = await updateState((state) => {
-        state.automations = cleanAutomations(automations);
+        const previous = state.automations || [];
+        state.automations = cleanAutomations(automations).map((item) => {
+          if (item.trigger !== "schedule") return item;
+          const old = previous.find((entry) => entry.id === item.id && entry.trigger === "schedule");
+          const same = old?.on && item.on && old.schedule?.cron === item.schedule.cron && old.schedule?.timezone === item.schedule.timezone && Number.isFinite(old.schedule?.nextAt);
+          return { ...item, schedule: { ...item.schedule, ...(item.on ? { nextAt: same ? old.schedule.nextAt : nextSchedule(item.schedule) } : {}), ...(old?.schedule?.lastRun ? { lastRun: old.schedule.lastRun } : {}) } };
+        });
         activity(state, "Automations saved", `${state.automations.length}`);
         return state.automations;
       });
@@ -2941,45 +3410,16 @@ async function route(req, res, url) {
     if (url.pathname === "/api/leads/import" && req.method === "POST") {
       const { leads, campaign } = await getBody(req);
       const tag = campaignName(campaign);
-      const imported = importedLeadRows(leads);
       const state = await readState();
-      const known = new Set(state.leads.map((lead) => phoneKey(lead.phone)));
-      let duplicates = 0;
-      let tagged = 0;
-      let invalid = 0;
-      const created = imported.flatMap((candidate, index) => {
-        const key = phoneKey(candidate.phone);
-        if (key.length < 7) {
-          invalid += 1;
-          return [];
-        }
-        if (known.has(key)) {
-          duplicates += 1;
-          const existing = tag && state.leads.find((lead) => phoneKey(lead.phone) === key);
-          if (existing && !existing.campaigns.includes(tag)) { existing.campaigns.push(tag); tagged += 1; }
-          return [];
-        }
-        known.add(key);
-        const dnc = state.dncNumbers.includes(key);
-        return [{
-          id: `lead_${Date.now()}_${index}`,
-          ...candidate,
-          status: dnc ? "Lost" : candidate.status,
-          ...(candidate.status === "Follow-up" && !dnc ? { followUpSince: new Date().toISOString() } : {}),
-          campaigns: tag ? [tag] : [],
-          dnc,
-          note: dnc ? "Do not call: matched the workspace suppression list." : candidate.note,
-          due: dnc ? "Suppressed" : ["Won", "Lost"].includes(candidate.status) ? candidate.status : "Unscheduled",
-        }];
-      });
-      if (!created.length && tagged) {
+      const { imported, duplicates, invalid, tagged } = importLeadBatch(state, leads, tag);
+      if (!imported && tagged) {
         activity(state, "Leads tagged", `${tagged} existing leads added to ${tag}`);
         await writeState(state);
         return json(res, 201, { imported: 0, duplicates, invalid, tagged });
       }
-      if (!created.length)
+      if (!imported)
         return json(res, 409, {
-          error: invalid === imported.length
+          error: invalid === leads.length
             ? "None of the rows had a usable phone number. Check that the right column is mapped to Phone."
             : tag
               ? `Every row is already in this workspace and already in ${tag}.`
@@ -2988,10 +3428,9 @@ async function route(req, res, url) {
           duplicates,
           invalid,
         });
-      state.leads.unshift(...created);
-      activity(state, "Leads imported", `${created.length} leads added from CSV${tag ? ` to ${tag}` : ""}`);
+      activity(state, "Leads imported", `${imported} leads added from CSV${tag ? ` to ${tag}` : ""}`);
       await writeState(state);
-      return json(res, 201, { imported: created.length, duplicates, invalid, tagged });
+      return json(res, 201, { imported, duplicates, invalid, tagged });
     }
     if (url.pathname === "/api/dnc" && req.method === "POST") {
       const { numbers } = await getBody(req);

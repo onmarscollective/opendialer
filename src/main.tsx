@@ -269,7 +269,7 @@ type CallingRegion = { campaign: string; kind: "state" | "zone"; value: string }
 type SettingsArea = "general" | "account" | "admin";
 // Which pages each Settings tab can show, for reading /settings/<tab>/<page> from the address.
 const settingsPages: Record<SettingsArea, SettingsPage[]> = {
-  general: ["setup", "roadmap", "costs", "audio", "numbers", "incoming", "transcription", "sms", "voicemail", "booking", "ai", "email", "team", "fields", "logs"],
+  general: ["setup", "roadmap", "costs", "audio", "numbers", "incoming", "transcription", "sms", "voicemail", "booking", "ai", "email", "apify", "team", "fields", "logs"],
   account: ["setup", "roadmap", "audio", "profile", "appearance", "logs", "privacy", "about", "whats-new"],
   admin: ["companies", "admins", "server"],
 };
@@ -295,6 +295,7 @@ type SettingsPage =
   | "booking"
   | "ai"
   | "email"
+  | "apify"
   | "costs"
   | "companies"
   | "admins"
@@ -5228,7 +5229,7 @@ function PdfPages({ campaign }: { campaign: string }) {
     (async () => {
       const [pdfjs, worker] = await Promise.all([import("pdfjs-dist"), import("pdfjs-dist/build/pdf.worker.min.mjs?url")]);
       pdfjs.GlobalWorkerOptions.workerSrc = worker.default;
-      const pdf = await pdfjs.getDocument(`/api/campaigns/script-pdf?campaign=${encodeURIComponent(campaign)}`).promise;
+      const pdf = await pdfjs.getDocument({ url: `/api/campaigns/script-pdf?campaign=${encodeURIComponent(campaign)}` }).promise;
       const canvases: HTMLCanvasElement[] = [];
       for (let number = 1; number <= pdf.numPages; number++) {
         const page = await pdf.getPage(number);
@@ -5593,6 +5594,8 @@ function ScriptsPage({ leads, calls, settings, campaign, onPick, onEdit, onChang
 
 // ---- Automations, n8n style ----
 const triggerInfo: Record<AutomationTrigger, { title: string; detail: string; icon: typeof PhoneCall }> = {
+  manual: { title: "Manual trigger", detail: "Run this workflow whenever you choose", icon: Play },
+  schedule: { title: "Schedule", detail: "Run this workflow at a recurring time", icon: CalendarClock },
   sms_received: { title: "Text received", detail: "When a text arrives from a matched lead", icon: MessageSquare },
   qualified: { title: "Qualifiers answered", detail: "When a caller saves a lead's qualifier answers", icon: ListChecks },
   lead: { title: "Lead comes up", detail: "When a lead opens on the call screen", icon: UserRound },
@@ -5601,6 +5604,20 @@ const triggerInfo: Record<AutomationTrigger, { title: string; detail: string; ic
   transcribed: { title: "Call transcribed", detail: "After a transcribed call ends and you log the outcome", icon: FileText },
 };
 const stepInfo: Record<AutomationStep["type"], { title: string; detail: string; icon: typeof PhoneCall }> = {
+  set: { title: "Set values", detail: "Add structured values for the next nodes", icon: SlidersHorizontal },
+  filter: { title: "Filter data", detail: "Route each item through Yes or No", icon: Filter },
+  get_leads: { title: "Find campaign leads", detail: "Get leads from campaigns supplied by an earlier node", icon: Users },
+  campaign_report: { title: "Campaign report", detail: "Count leads and pipeline stages for selected campaigns", icon: ChartColumn },
+  split: { title: "Split list", detail: "Turn a list of objects into separate items", icon: ListChecks },
+  collect: { title: "Collect items", detail: "Combine input items into one list", icon: ListChecks },
+  map_fields: { title: "Map fields", detail: "Rename fields from earlier nodes", icon: SlidersHorizontal },
+  import_leads: { title: "Import leads", detail: "Add items to a campaign and check for duplicates", icon: UserPlus },
+  stage_leads: { title: "Change lead stage", detail: "Move input leads to a pipeline stage", icon: Tag },
+  suppress_leads: { title: "Add to Do Not Call", detail: "Suppress input phone numbers", icon: Ban },
+  send_text: { title: "Send text to leads", detail: "Send each input lead a text", icon: MessageSquare },
+  send_email: { title: "Send email", detail: "Email an input item to a recipient", icon: Mail },
+  drip: { title: "Drip", detail: "Release items in batches over time", icon: Hourglass },
+  apify: { title: "Run Apify Actor", detail: "Pass an input object to an Apify Actor", icon: Globe },
   if: { title: "If", detail: "Check the lead, then go down Yes or No", icon: Filter },
   say: { title: "Show a line", detail: "A line to say, at the top of the call screen", icon: MessageSquare },
   ask: { title: "Ask AI", detail: "Ask about the call and save the answer to a lead field", icon: Sparkles },
@@ -5613,9 +5630,23 @@ const stepInfo: Record<AutomationStep["type"], { title: string; detail: string; 
   followup: { title: "Follow up later", detail: "Set the follow-up some business days out", icon: CalendarClock },
 };
 // Which steps make sense after each trigger.
-const stepsFor: Record<AutomationTrigger, AutomationStep["type"][]> = { lead: ["if", "say"], outcome: ["ai", "if", "wait", "email", "sms", "stage", "followup"], voicemail: ["if", "play"], transcribed: ["ai", "ask", "if", "wait", "email", "sms", "stage", "followup"], qualified: ["if", "wait", "email", "sms", "stage", "followup"], sms_received: ["ai", "if", "wait", "email", "sms", "stage", "followup"] };
+const stepsFor: Record<AutomationTrigger, AutomationStep["type"][]> = { manual: ["set", "filter", "get_leads", "campaign_report", "split", "collect", "map_fields", "import_leads", "stage_leads", "suppress_leads", "send_text", "send_email", "drip", "apify"], schedule: ["set", "filter", "get_leads", "campaign_report", "split", "collect", "map_fields", "import_leads", "stage_leads", "suppress_leads", "send_text", "send_email", "drip", "apify"], lead: ["if", "say"], outcome: ["ai", "if", "wait", "email", "sms", "stage", "followup"], voicemail: ["if", "play"], transcribed: ["ai", "ask", "if", "wait", "email", "sms", "stage", "followup"], qualified: ["if", "wait", "email", "sms", "stage", "followup"], sms_received: ["ai", "if", "wait", "email", "sms", "stage", "followup"] };
 const conditionOps: ConditionOp[] = ["is", "is not", "contains", "is empty", "is not empty"];
 function newStep(type: AutomationStep["type"]): AutomationStep {
+  if (type === "set") return { type, json: "{}" };
+  if (type === "filter") return { type, field: "", operator: "equals", value: '""' };
+  if (type === "get_leads") return { type, campaignsField: "campaigns" };
+  if (type === "campaign_report") return { type, campaignsField: "campaigns" };
+  if (type === "split") return { type, field: "leads" };
+  if (type === "collect") return { type };
+  if (type === "map_fields") return { type, json: '{"company":"title","phone":"phone"}' };
+  if (type === "import_leads") return { type, campaign: "" };
+  if (type === "stage_leads") return { type, stage: "Follow-up" };
+  if (type === "suppress_leads") return { type };
+  if (type === "send_text") return { type, text: "" };
+  if (type === "send_email") return { type, to: "", subject: "", body: "" };
+  if (type === "drip") return { type, batchSize: 1, minMinutes: 5, maxMinutes: 10 };
+  if (type === "apify") return { type, actor: "", maxItems: 100, maxTotalChargeUsd: 1 };
   if (type === "if") return { type, field: "", op: "is", value: "" };
   if (type === "say") return { type, text: "" };
   if (type === "ask") return { type, prompt: "", field: "Call summary" };
@@ -5635,6 +5666,20 @@ function fieldLabel(field: string) {
   return variableFields.find(([key]) => key === field)?.[1] || `{{${field}}}`;
 }
 function stepSummary(step: AutomationStep, vault: Recording[]) {
+  if (step.type === "set") return "Add values to each item";
+  if (step.type === "filter") return step.field ? `Check ${step.field}` : "Choose a field";
+  if (step.type === "get_leads") return `Campaigns from ${step.campaignsField || "a field"}`;
+  if (step.type === "campaign_report") return `Campaigns from ${step.campaignsField || "a field"}`;
+  if (step.type === "split") return step.field || "Choose a list";
+  if (step.type === "collect") return "Combine into items";
+  if (step.type === "map_fields") return "Map input fields";
+  if (step.type === "import_leads") return step.campaign || "Choose a campaign";
+  if (step.type === "stage_leads") return step.stage;
+  if (step.type === "suppress_leads") return "Suppress input numbers";
+  if (step.type === "send_text") return step.text || "Write a text";
+  if (step.type === "send_email") return step.subject || "Write an email";
+  if (step.type === "drip") return `${step.batchSize} per batch · ${step.minMinutes}–${step.maxMinutes} min`;
+  if (step.type === "apify") return step.actor || "Choose an Actor";
   if (step.type === "if") return step.field ? `${fieldLabel(step.field)} ${step.op}${step.op.includes("empty") ? "" : ` "${step.value}"`}` : "Pick a field";
   if (step.type === "say") return step.text.trim() || "Write the line";
   if (step.type === "ask") return step.prompt.trim() ? `${step.field}: ${step.prompt}` : "Write the question";
@@ -5647,6 +5692,8 @@ function stepSummary(step: AutomationStep, vault: Recording[]) {
   return `${step.days} business day${step.days === 1 ? "" : "s"} out, 10:00`;
 }
 function triggerSummary(item: Automation) {
+  if (item.trigger === "manual") return "Runs when you choose";
+  if (item.trigger === "schedule") return `${item.schedule?.cron || "No schedule"} · ${item.schedule?.timezone || "UTC"}`;
   const where = item.campaigns?.length ? `Runs for ${item.campaigns.join(", ")}` : "Runs for every campaign";
   if (!automationTriggers(item).some((trigger) => trigger === "outcome" || trigger === "transcribed")) return where;
   return `${where} · ${item.outcomes?.length ? item.outcomes.join(", ") : "any outcome"}`;
@@ -5698,14 +5745,16 @@ function AutomationsPage({ actionHost, automations, scheduled, leads, settings, 
     try {
       await api("/api/automations", { method: "PUT", body: JSON.stringify({ automations: next }) });
       await onRefresh();
+      return true;
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Couldn't save the automation.");
+      return false;
     } finally {
       setSaving(false);
     }
   };
   const create = (trigger: AutomationTrigger) => {
-    const item: Automation = { id: `au_${Date.now()}`, name: triggerInfo[trigger].title, on: false, trigger, campaigns: [], ...(trigger === "outcome" || trigger === "transcribed" ? { outcomes: [] } : {}), nodes: [{ id: "trigger", step: null, x: 0, y: 0 }], edges: [] };
+    const item: Automation = { id: `au_${Date.now()}`, name: triggerInfo[trigger].title, on: false, trigger, campaigns: [], ...(trigger === "schedule" ? { schedule: { cron: "0 8 * * *", timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC" } } : {}), ...(trigger === "outcome" || trigger === "transcribed" ? { outcomes: [] } : {}), nodes: [{ id: "trigger", step: null, x: 0, y: 0 }], edges: [] };
     setPicking(false);
     setCreated(item);
     setOpenId(item.id);
@@ -5743,10 +5792,10 @@ function AutomationsPage({ actionHost, automations, scheduled, leads, settings, 
                   <span className="automation-row__icon" aria-hidden="true"><Icon size={18} /></span>
                   <span className="automation-row__text"><b>{item.name}</b><small>{automationTriggers(item).map((trigger) => triggerInfo[trigger].title).join(" or ")} · {triggerSummary(item)} · {flowSteps(item).length ? flowSteps(item).map((step) => stepInfo[step.type].title).join(" → ") : "No steps yet"}</small></span>
                 </button>
-                <label className="automation-switch">
+                {item.trigger !== "manual" && <label className="automation-switch">
                   <input type="checkbox" role="switch" checked={item.on} onChange={() => void save(list.map((entry) => (entry.id === item.id ? { ...entry, on: !entry.on } : entry)))} />
                   <span>{item.on ? "Active" : "Off"}</span>
-                </label>
+                </label>}
                 <AutomationExport item={item} />
               </article>
             );
@@ -5757,7 +5806,7 @@ function AutomationsPage({ actionHost, automations, scheduled, leads, settings, 
         <button type="button" className="flow-empty" onClick={() => setPicking(true)}>
           <span className="flow-empty__plus" aria-hidden="true"><Plus size={28} /></span>
           <b>Add your first automation</b>
-          <small>Pick what starts it: a lead coming up, a call outcome, or a voicemail drop.</small>
+          <small>Choose a trigger, then connect the steps you need.</small>
         </button>
       )}
       {picking && (
@@ -5796,8 +5845,8 @@ function FlowCard({ id }: { id: string }) {
   if (!node) return null;
   const step = node.step;
   const Icon = step ? stepInfo[step.type].icon : triggerInfo[flow.draft.trigger].icon;
-  const kind = !step ? "trigger" : step.type === "if" ? "switch" : "action";
-  const ports: [FlowEdge["port"], string][] = step?.type === "if" ? [["yes", "Yes"], ["no", "No"]] : [["out", ""]];
+  const kind = !step ? "trigger" : step.type === "if" || step.type === "filter" ? "switch" : "action";
+  const ports: [FlowEdge["port"], string][] = step?.type === "if" || step?.type === "filter" ? [["yes", "Yes"], ["no", "No"]] : [["out", ""]];
   return (
     <div className={`flow-card${flow.selected === id ? " is-selected" : ""}`}>
       {step && <Handle type="target" position={Position.Left} className="flow-handle" />}
@@ -5822,23 +5871,35 @@ const flowNodeTypes = { card: ({ id }: { id: string }) => <FlowCard id={id} /> }
 const toFlowNode = (node: FlowNode) => ({ id: node.id, type: "card", position: { x: node.x, y: node.y }, data: { id: node.id } as FlowCardData, deletable: node.id !== "trigger" });
 const toFlowEdge = (edge: FlowEdge) => ({ id: `${edge.from}:${edge.port}:${edge.to}`, source: edge.from, sourceHandle: edge.port, target: edge.to, className: `flow-edge flow-edge--${edge.port}` });
 
-function AutomationEditor({ automation, leads: allLeads, settings: allSettings, vault, error, onBack, onSave, onDelete, onOpenVault }: { automation: Automation; leads: Lead[]; settings: Record<string, CampaignSettings>; vault: Recording[]; error: string | null; onBack: () => void; onSave: (next: Automation) => Promise<void>; onDelete: () => void; onOpenVault: () => void }) {
+function AutomationEditor({ automation, leads: allLeads, settings: allSettings, vault, error, onBack, onSave, onDelete, onOpenVault }: { automation: Automation; leads: Lead[]; settings: Record<string, CampaignSettings>; vault: Recording[]; error: string | null; onBack: () => void; onSave: (next: Automation) => Promise<boolean>; onDelete: () => void; onOpenVault: () => void }) {
   const [draft, setDraft] = useState<Automation>(() => { const { steps: _old, ...rest } = automation; return { ...rest, ...flowGraph(automation) }; });
   const nodes = draft.nodes || [];
   const edges = draft.edges || [];
   const selectedTriggers = automationTriggers(draft);
   // The panel shows the trigger, a node's settings (its id), or the list of nodes to add after `addFrom`.
   const [panel, setPanel] = useState<string | null>(nodes.length > 1 ? null : "add");
+  const [nodeSearch, setNodeSearch] = useState("");
+  const [manualResults, setManualResults] = useState<{ nodeId: string; outputs: Record<string, unknown[]> }[] | null>(null);
+  const [manualError, setManualError] = useState("");
+  const [manualRunning, setManualRunning] = useState(false);
+  const [changingEnabled, setChangingEnabled] = useState(false);
+  const [workflowRuns, setWorkflowRuns] = useState<{ id: string; automationId: string; name: string; status: string; error?: string; providerRunId?: string; unresolved?: boolean; channel?: "text" | "email" }[]>([]);
+  const [runMessage, setRunMessage] = useState("");
+  const refreshRuns = () => api<typeof workflowRuns>("/api/automations/runs").then(setWorkflowRuns).catch(() => {});
+  useEffect(() => { void refreshRuns(); const timer = window.setInterval(() => void refreshRuns(), 15000); return () => window.clearInterval(timer); }, []);
   const [addFrom, setAddFrom] = useState<{ id: string; port: FlowEdge["port"] } | null>(nodes.length > 1 ? null : { id: "trigger", port: "out" });
+  useEffect(() => { setNodeSearch(""); }, [panel, addFrom?.id, addFrom?.port]);
   const [flowNodes, setFlowNodes, onNodesChange] = useNodesState(nodes.map(toFlowNode));
   const [flowEdges, setFlowEdges, onEdgesChange] = useEdgesState(edges.map(toFlowEdge));
   const dirty = useRef(false);
+  const saveTimer = useRef<number | undefined>(undefined);
   useEffect(() => {
     if (!dirty.current) return;
     const timer = window.setTimeout(() => { dirty.current = false; void onSave(draft); }, 500);
+    saveTimer.current = timer;
     return () => window.clearTimeout(timer);
   }, [draft]);
-  const change = (next: Automation) => { dirty.current = true; setDraft(next); };
+  const change = (next: Automation) => { dirty.current = true; setManualResults(null); setDraft(next); };
   const back = () => { if (dirty.current) { dirty.current = false; void onSave(draft); } onBack(); };
   const campaignNames = allCampaigns(allLeads, allSettings);
   // The leads this trigger hears from: the picked campaigns' leads, or everyone.
@@ -5877,21 +5938,37 @@ function AutomationEditor({ automation, leads: allLeads, settings: allSettings, 
   };
   const setStep = (id: string, next: AutomationStep) => change({ ...draft, nodes: nodes.map((node) => (node.id === id ? { ...node, step: next } : node)) });
   const addTitle = addFrom ? (() => { const from = nodes.find((node) => node.id === addFrom.id); const name = from?.step ? stepInfo[from.step.type].title : triggerInfo[draft.trigger].title; return addFrom.port === "out" ? `After ${name}` : `If ${addFrom.port === "yes" ? "Yes" : "No"}`; })() : "Add a node";
+  const availableSteps = stepsFor[draft.trigger].filter((type) => selectedTriggers.every((trigger) => stepsFor[trigger].includes(type)) && `${stepInfo[type].title} ${stepInfo[type].detail}`.toLowerCase().includes(nodeSearch.trim().toLowerCase()));
+  const runManual = async () => {
+    if (nodes.some((node) => node.step && ["import_leads", "stage_leads", "suppress_leads", "apify", "send_text", "send_email"].includes(node.step.type)) && !window.confirm("This run can change leads, send messages, or start paid Apify Actors. Continue?")) return;
+    setManualRunning(true); setManualError(""); setManualResults(null);
+    try {
+      const result = await api<{ runId?: string; results?: { nodeId: string; outputs: Record<string, unknown[]> }[] }>("/api/automations/run-manual", { method: "POST", body: JSON.stringify({ automation: draft }) });
+      if (result.results) setManualResults(result.results);
+      if (result.runId) { setRunMessage("Workflow started. Track its progress below."); await refreshRuns(); }
+    } catch (cause) { setManualError(cause instanceof Error ? cause.message : "Couldn't run this workflow."); }
+    finally { setManualRunning(false); }
+  };
   return (
     <section className={`flow-page${panel !== null ? " has-panel" : ""}`}>
       <div className="flow-editor-summary">
         <div className="flow-editor-head">
           <button type="button" className="quiet-button" onClick={back}><ChevronRight size={16} className="flip" aria-hidden="true" /> All automations</button>
           <input className="flow-editor-head__name" value={draft.name} onChange={(event) => change({ ...draft, name: event.target.value })} aria-label="Automation name" title="Click to edit" />
-          <label className="automation-switch">
-            <input type="checkbox" role="switch" checked={draft.on} onChange={() => change({ ...draft, on: !draft.on })} />
+          {draft.trigger === "manual" ? <button type="button" className="primary-button" disabled={manualRunning} onClick={() => void runManual()}><Play size={16} aria-hidden="true" /> {manualRunning ? "Running…" : "Run workflow"}</button> : <label className="automation-switch">
+            <input type="checkbox" role="switch" checked={draft.on} disabled={changingEnabled} onChange={() => { const next = { ...draft, on: !draft.on }; window.clearTimeout(saveTimer.current); dirty.current = false; setChangingEnabled(true); void onSave(next).then((ok) => { if (ok) setDraft(next); }).finally(() => setChangingEnabled(false)); }} />
             <span>{draft.on ? "Active" : "Off"}</span>
-          </label>
+          </label>}
           <AutomationExport item={draft} />
           <button type="button" className="text-link" onClick={() => { if (window.confirm(`Delete ${draft.name}?`)) { dirty.current = false; onDelete(); } }}><Trash2 size={16} aria-hidden="true" /> Delete</button>
         </div>
         {error && <p className="form-error" role="alert">{error}</p>}
-        <p className="flow-editor-status"><StatusSignal tone={draft.on ? "good" : "neutral"}>{draft.on ? "Active" : "Off"}</StatusSignal> · {selectedTriggers.map((trigger) => triggerInfo[trigger].title).join(" or ")}. {triggerSummary(draft)}. {flowSteps(draft).length ? `${flowSteps(draft).length} step${flowSteps(draft).length === 1 ? "" : "s"} added.` : "Add a step, then turn it on when you're ready."} Changes save automatically.</p>
+        <p className="flow-editor-status">{draft.trigger !== "manual" && <><StatusSignal tone={draft.on ? "good" : "neutral"}>{draft.on ? "Active" : "Off"}</StatusSignal> · </>}{selectedTriggers.map((trigger) => triggerInfo[trigger].title).join(" or ")}. {triggerSummary(draft)}. {flowSteps(draft).length ? `${flowSteps(draft).length} step${flowSteps(draft).length === 1 ? "" : "s"} added.` : "Add a step to get started."} Changes save automatically.</p>
+        {draft.trigger === "schedule" && <p className="flow-editor-status">Turning this off stops future starts. Runs already in progress continue until paused or stopped.</p>}
+        {manualError && <p className="form-error" role="alert">{manualError}</p>}
+        {runMessage && <p role="status">{runMessage}</p>}
+        {workflowRuns.filter((run) => run.automationId === draft.id).slice(0, 5).map((run) => <div className="automation-review__job" key={run.id}><span>Run: <StatusSignal tone={run.status === "completed" ? "good" : run.status === "failed" ? "error" : run.status === "uncertain" || run.unresolved ? "warning" : "neutral"}>{run.status}</StatusSignal>{run.error ? ` · ${run.error}` : ""}{run.status === "uncertain" || run.unresolved ? ` · ${run.channel === "text" ? "The text may have been sent. Check Twilio" : run.channel === "email" ? "The email may have been sent. Check your email provider" : "Apify may have started. Check Apify"} and ensure any old server request has stopped before starting another run.` : ""}{run.providerRunId ? ` · Apify run ${run.providerRunId}` : ""}</span>{run.status === "uncertain" && run.channel && <button type="button" className="quiet-button" onClick={() => { if (window.confirm("Check your provider and confirm the old request has stopped. Continue without resending this message?")) void api(`/api/automations/runs/${run.id}/resolve`, { method: "POST", body: JSON.stringify({ action: "continue" }) }).then(refreshRuns).catch((error) => setManualError(error instanceof Error ? error.message : "Could not continue this run.")); }}>Continue without resending</button>}{["running", "paused"].includes(run.status) && <button type="button" className="quiet-button" onClick={() => void api(`/api/automations/runs/${run.id}/${run.status === "paused" ? "resume" : "pause"}`, { method: "POST" }).then(refreshRuns).catch((error) => setManualError(error instanceof Error ? error.message : "Could not change this run."))}>{run.status === "paused" ? "Resume" : "Pause"}</button>}{!["completed", "failed", "stopped"].includes(run.status) && <button type="button" className="quiet-button" onClick={() => { if (window.confirm("Stop this workflow? A provider request already started may still complete.")) void api(`/api/automations/runs/${run.id}/stop`, { method: "POST" }).then(refreshRuns).catch((error) => setManualError(error instanceof Error ? error.message : "Could not stop this run.")); }}>Stop run</button>}{run.unresolved && <button type="button" className="quiet-button" onClick={() => { if (window.confirm("Have you checked the provider and confirmed the old server request has stopped? Acknowledging allows new runs and may result in duplicate activity.")) void api(`/api/automations/runs/${run.id}/resolve`, { method: "POST" }).then(refreshRuns).catch((error) => setManualError(error instanceof Error ? error.message : "Could not review this run.")); }}>Mark reviewed</button>}</div>)}
+        {manualResults && <details className="flow-results" open><summary>Run results · {manualResults.length} node{manualResults.length === 1 ? "" : "s"}</summary>{manualResults.map((result, index) => <div key={`${result.nodeId}-${index}`}><b>{result.nodeId === "trigger" ? "Manual trigger" : nodes.find((node) => node.id === result.nodeId)?.step ? stepInfo[nodes.find((node) => node.id === result.nodeId)!.step!.type].title : result.nodeId}</b><pre>{JSON.stringify(result.outputs, null, 2)}</pre></div>)}</details>}
       </div>
       <FlowContext.Provider value={{ draft, vault, selected: panel, onAdd: (id, port) => { setAddFrom({ id, port }); setPanel("add"); } }}>
         <div className="flow-board">
@@ -5929,18 +6006,19 @@ function AutomationEditor({ automation, leads: allLeads, settings: allSettings, 
           </header>
           {panel === "trigger" && (
             <>
-              <p className="campaign-settings__hint">Runs each time any selected event happens. A call can trigger it more than once if multiple events occur.</p>
-              <fieldset className="flow-outcomes"><legend>Triggers</legend>{(Object.keys(triggerInfo) as AutomationTrigger[]).map((trigger) => {
+              {draft.trigger === "manual" || draft.trigger === "schedule" ? <p className="campaign-settings__hint">{draft.trigger === "schedule" ? "This workflow starts on its schedule." : "This workflow starts when you run it."}</p> : <><p className="campaign-settings__hint">Runs each time any selected event happens. A call can trigger it more than once if multiple events occur.</p>
+              <fieldset className="flow-outcomes"><legend>Triggers</legend>{(Object.keys(triggerInfo) as AutomationTrigger[]).filter((trigger) => trigger !== "manual" && trigger !== "schedule").map((trigger) => {
                 const checked = selectedTriggers.includes(trigger);
                 const incompatible = flowSteps(draft).some((item) => !stepsFor[trigger].includes(item.type));
                 return <label key={trigger}><input type="checkbox" checked={checked} disabled={checked ? selectedTriggers.length === 1 : incompatible} onChange={(event) => { const triggers = event.target.checked ? [...selectedTriggers, trigger] : selectedTriggers.filter((item) => item !== trigger); change({ ...draft, trigger: triggers[0], triggers }); }} /> {triggerInfo[trigger].title}{!checked && incompatible ? " · Remove incompatible actions to select" : ""}</label>;
-              })}</fieldset>
-              <fieldset className="flow-outcomes">
+              })}</fieldset></>}
+              {draft.trigger === "schedule" && <><fieldset disabled={draft.on || changingEnabled} className="flow-outcomes"><ScheduleEditor schedule={draft.schedule || { cron: "0 8 * * *", timezone: "UTC" }} onChange={(schedule) => change({ ...draft, schedule })} /></fieldset>{draft.on && <p className="campaign-settings__hint">Turn the schedule off before changing its timing.</p>}</>}
+              {draft.trigger !== "manual" && draft.trigger !== "schedule" && <fieldset className="flow-outcomes">
                 <legend>From which campaigns? None ticked means any.</legend>
                 {campaignNames.map((name) => (
                   <label key={name}><input type="checkbox" checked={Boolean(draft.campaigns?.includes(name))} onChange={(event) => change({ ...draft, campaigns: event.target.checked ? [...(draft.campaigns || []), name] : (draft.campaigns || []).filter((item) => item !== name) })} /> {name}</label>
                 ))}
-              </fieldset>
+              </fieldset>}
               {selectedTriggers.includes("transcribed") && <p className="campaign-settings__hint">Call transcribed needs Live transcription switched on in Settings → Live transcription. It runs once the transcript is in and you've logged the outcome.</p>}
               {selectedTriggers.includes("sms_received") && <p className="campaign-settings__hint">Runs when the sender matches exactly one lead. Unknown or shared numbers and opt-out texts don't start this automation. Use Received text in an If step, or {"{{message}}"} in a message or prompt.</p>}
               {selectedTriggers.some((trigger) => trigger === "outcome" || trigger === "transcribed") && (
@@ -5955,9 +6033,11 @@ function AutomationEditor({ automation, leads: allLeads, settings: allSettings, 
           )}
           {panel === "add" && (
             <div className="flow-options">
+              <label className="flow-search"><Search size={16} aria-hidden="true" /><input type="search" value={nodeSearch} onChange={(event) => setNodeSearch(event.target.value)} placeholder="Search nodes" aria-label="Search available nodes" /></label>
               {!addFrom && <p className="campaign-settings__hint">It's added on its own. Drag from another node's dot to connect it, or use the + on a node to add one already connected.</p>}
               {selectedTriggers.length > 1 && <p className="campaign-settings__hint">Showing actions available for every selected trigger.</p>}
-              {stepsFor[draft.trigger].filter((type) => selectedTriggers.every((trigger) => stepsFor[trigger].includes(type))).map((type) => {
+              {availableSteps.length === 0 && <p className="campaign-settings__hint" role="status">No available nodes match your search.</p>}
+              {availableSteps.map((type) => {
                 const Icon = stepInfo[type].icon;
                 return (
                   <button type="button" className="flow-option" key={type} onClick={() => addNode(type)}>
@@ -5979,6 +6059,50 @@ function AutomationEditor({ automation, leads: allLeads, settings: allSettings, 
   );
 }
 
+function ScheduleEditor({ schedule, onChange }: { schedule: NonNullable<Automation["schedule"]>; onChange: (schedule: NonNullable<Automation["schedule"]>) => void }) {
+  const simple = schedule.cron.match(/^(\d{1,2}) (\d{1,2}) \* \* (\*|[0-6])$/);
+  const [mode, setMode] = useState<"daily" | "weekly" | "custom">(simple ? simple[3] === "*" ? "daily" : "weekly" : "custom");
+  const minute = simple ? Number(simple[1]) : 0, hour = simple ? Number(simple[2]) : 8;
+  const day = simple && simple[3] !== "*" ? simple[3] : "1";
+  const setSimple = (nextMode: "daily" | "weekly", nextHour = hour, nextMinute = minute, nextDay = day) => onChange({ ...schedule, cron: `${nextMinute} ${nextHour} * * ${nextMode === "daily" ? "*" : nextDay}` });
+  return <div className="flow-step-settings"><label>Repeat<select value={mode} onChange={(event) => { const next = event.target.value as typeof mode; setMode(next); if (next !== "custom") setSimple(next); }}><option value="daily">Every day</option><option value="weekly">Every week</option><option value="custom">Custom cron</option></select></label>{mode !== "custom" && <><label>Time<input type="time" value={`${String(hour).padStart(2, "0")}:${String(minute).padStart(2, "0")}`} onChange={(event) => { const match = event.target.value.match(/^(\d{2}):(\d{2})$/); if (match) setSimple(mode, Number(match[1]), Number(match[2])); }} /></label>{mode === "weekly" && <label>Day<select value={day} onChange={(event) => setSimple("weekly", hour, minute, event.target.value)}>{["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"].map((label, index) => <option key={label} value={String(index)}>{label}</option>)}</select></label>}</>}{mode === "custom" && <label>Cron expression<input value={schedule.cron} onChange={(event) => onChange({ ...schedule, cron: event.target.value })} placeholder="0 8 * * *" /><small>Five fields: minute, hour, day, month, weekday.</small></label>}<label>Time zone<input value={schedule.timezone} onChange={(event) => onChange({ ...schedule, timezone: event.target.value })} placeholder="Asia/Jakarta" /><small>After downtime, one overdue run starts when the server returns; earlier missed runs are not replayed.</small></label>{schedule.lastRun && <small>Last run: {schedule.lastRun.status}{schedule.lastRun.error ? ` · ${schedule.lastRun.error}` : ""}</small>}</div>;
+}
+
+function FieldMappingEditor({ json, onChange }: { json: string; onChange: (json: string) => void }) {
+  const [source, setSource] = useState("");
+  const [target, setTarget] = useState("");
+  const [error, setError] = useState("");
+  let fields: Record<string, string> | null = null;
+  try { const parsed: unknown = JSON.parse(json); if (parsed && typeof parsed === "object" && !Array.isArray(parsed) && Object.values(parsed).every((item) => typeof item === "string")) fields = parsed as Record<string, string>; } catch { /* Retain incomplete JSON for editing. */ }
+  const add = () => {
+    const key = target.trim(), path = source.trim();
+    if (!fields || !key || !path || ["__proto__", "constructor", "prototype"].includes(key)) { setError("Enter a source and destination field."); return; }
+    if (Object.hasOwn(fields, key)) { setError("That destination is already mapped."); return; }
+    onChange(JSON.stringify({ ...fields, [key]: path }, null, 2)); setSource(""); setTarget(""); setError("");
+  };
+  return <div className="flow-step-settings"><b>Field mappings</b>{fields && Object.entries(fields).map(([key, path]) => <div className="flow-value-row" key={key}><span><b>{path} → {key}</b></span><button type="button" className="quiet-button" aria-label={`Remove mapping for ${key}`} onClick={() => { const next = { ...fields }; delete next[key]; onChange(JSON.stringify(next, null, 2)); }}><Trash2 size={14} /></button></div>)}<label>Source field<input value={source} onChange={(event) => setSource(event.target.value)} placeholder="e.g. title" /></label><label>Destination field<input value={target} onChange={(event) => setTarget(event.target.value)} placeholder="e.g. company" /></label><button type="button" className="quiet-button" onClick={add}>Add mapping</button>{error && <small className="form-error" role="alert">{error}</small>}<details><summary>Edit mappings as JSON</summary><label>Mappings<textarea rows={5} value={json} onChange={(event) => onChange(event.target.value)} spellCheck={false} /></label></details></div>;
+}
+
+function SetValuesEditor({ json, onChange }: { json: string; onChange: (json: string) => void }) {
+  const [name, setName] = useState("");
+  const [value, setValue] = useState("");
+  const [kind, setKind] = useState<"text" | "number" | "boolean" | "json">("text");
+  const [error, setError] = useState("");
+  let fields: Record<string, unknown> | null = null;
+  try { const parsed: unknown = JSON.parse(json); if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) fields = parsed as Record<string, unknown>; } catch { /* The JSON editor retains incomplete input. */ }
+  const add = () => {
+    const key = name.trim();
+    if (!fields || !key || ["__proto__", "constructor", "prototype"].includes(key)) { setError("Enter a field name and a valid JSON object."); return; }
+    if (Object.hasOwn(fields, key)) { setError("That field already exists."); return; }
+    let next: unknown = value;
+    if (kind === "number") { next = Number(value); if (!value.trim() || !Number.isFinite(next)) { setError("Enter a valid number."); return; } }
+    if (kind === "boolean") next = value === "true";
+    if (kind === "json") { try { next = JSON.parse(value); } catch { setError("Enter valid JSON for this value."); return; } }
+    onChange(JSON.stringify({ ...fields, [key]: next }, null, 2)); setName(""); setValue(""); setError("");
+  };
+  return <div className="flow-step-settings"><b>Values</b>{fields && Object.entries(fields).map(([key, entry]) => <div className="flow-value-row" key={key}><span><b>{key}</b><small>{typeof entry === "string" ? entry : JSON.stringify(entry)}</small></span><button type="button" className="quiet-button" aria-label={`Remove ${key}`} onClick={() => { const next = { ...fields }; delete next[key]; onChange(JSON.stringify(next, null, 2)); }}><Trash2 size={14} /></button></div>)}<label>Field name<input value={name} onChange={(event) => setName(event.target.value)} placeholder="e.g. searchStringsArray" /></label><label>Value type<select value={kind} onChange={(event) => { setKind(event.target.value as typeof kind); setValue(event.target.value === "boolean" ? "true" : ""); }}><option value="text">Text</option><option value="number">Number</option><option value="boolean">True or false</option><option value="json">List or object (JSON)</option></select></label><label>Value{kind === "boolean" ? <select value={value} onChange={(event) => setValue(event.target.value)}><option value="true">True</option><option value="false">False</option></select> : <input value={value} onChange={(event) => setValue(event.target.value)} />}</label><button type="button" className="quiet-button" onClick={add}>Add field</button>{error && <small className="form-error" role="alert">{error}</small>}<details><summary>Edit all as JSON</summary><label>Values<textarea rows={7} value={json} onChange={(event) => onChange(event.target.value)} spellCheck={false} /><small>Use this for lists, nested objects, or bulk edits.</small></label></details></div>;
+}
+
 // One step's settings in the side panel.
 function StepSettings({ step, fields, leads, settings, vault, campaigns = [], onOpenVault, onChange, onRemove }: { step: AutomationStep; fields: [string, string][]; leads: Lead[]; settings: Record<string, CampaignSettings>; vault: Recording[]; campaigns?: string[]; onOpenVault: () => void; onChange: (step: AutomationStep) => void; onRemove: () => void }) {
   const [gmail, setGmail] = useState<State["gmail"]>(null);
@@ -5989,6 +6113,24 @@ function StepSettings({ step, fields, leads, settings, vault, campaigns = [], on
   return (
     <div className="flow-step-settings">
       <p className="campaign-settings__hint">{stepInfo[step.type].detail}.</p>
+      {step.type === "set" && <SetValuesEditor json={step.json} onChange={(json) => onChange({ ...step, json })} />}
+      {step.type === "get_leads" && <label>Campaigns input field<input value={step.campaignsField} onChange={(event) => onChange({ ...step, campaignsField: event.target.value })} placeholder="campaigns" /><small>Use a Set values node first, for example {'{"campaigns":["First Campaign","Enterprise Campaign"]}'}.</small></label>}
+      {step.type === "campaign_report" && <label>Campaigns input field<input value={step.campaignsField} onChange={(event) => onChange({ ...step, campaignsField: event.target.value })} placeholder="campaigns" /><small>Reports current lead and pipeline counts for the campaigns in this field.</small></label>}
+      {step.type === "split" && <label>List field<input value={step.field} onChange={(event) => onChange({ ...step, field: event.target.value })} placeholder="leads" /><small>The field must contain a list of objects.</small></label>}
+      {step.type === "collect" && <p className="campaign-settings__hint">Combines this batch into one item under the items field.</p>}
+      {step.type === "map_fields" && <FieldMappingEditor json={step.json} onChange={(json) => onChange({ ...step, json })} />}
+      {step.type === "import_leads" && <label>Destination campaign<select value={step.campaign} onChange={(event) => onChange({ ...step, campaign: event.target.value })}><option value="">Choose a campaign…</option>{allCampaigns(leads, settings).map((name) => <option key={name} value={name}>{name}</option>)}</select><small>Items need a phone field. Existing numbers are tagged; suppressed numbers remain on Do Not Call.</small></label>}
+      {step.type === "stage_leads" && <label>Stage<select value={step.stage} onChange={(event) => onChange({ ...step, stage: event.target.value })}>{["New", "Follow-up", "Meeting booked", "Won", "Lost"].map((stage) => <option key={stage}>{stage}</option>)}</select><small>Input items must include a lead ID. Suppressed leads are skipped.</small></label>}
+      {step.type === "suppress_leads" && <p className="campaign-settings__hint">Input items must contain phone numbers. Matching leads are also marked Do Not Call.</p>}
+      {step.type === "send_text" && <label>Text<textarea rows={5} value={step.text} onChange={(event) => onChange({ ...step, text: event.target.value })} placeholder="Hi {{first_name}}, following up…" /><small>Input items need existing lead IDs. Use {'{{first_name}}'}, {'{{company}}'}, or a saved lead field. Suppressed leads are skipped.</small></label>}
+      {step.type === "send_email" && <><label>Recipient<input type="email" value={step.to} onChange={(event) => onChange({ ...step, to: event.target.value })} placeholder="reports@example.com" /></label><label>Subject<input value={step.subject} onChange={(event) => onChange({ ...step, subject: event.target.value })} /></label><label>Message<textarea rows={6} value={step.body} onChange={(event) => onChange({ ...step, body: event.target.value })} /><small>Use {'{{json}}'} to include the current input, or a field like {'{{campaign}}'}. Use Collect items to send a batch as one report.</small></label></>}
+      {step.type === "drip" && <><label>Items per batch<input type="number" min={1} max={1000} value={step.batchSize} onChange={(event) => onChange({ ...step, batchSize: Number(event.target.value) })} /></label><label>Minimum delay (minutes)<input type="number" min={1} max={10080} value={step.minMinutes} onChange={(event) => onChange({ ...step, minMinutes: Number(event.target.value) })} /></label><label>Maximum delay (minutes)<input type="number" min={1} max={10080} value={step.maxMinutes} onChange={(event) => onChange({ ...step, maxMinutes: Number(event.target.value) })} /><small>Use the same minimum and maximum for a fixed delay.</small></label></>}
+      {step.type === "apify" && <><label>Actor ID<input value={step.actor} onChange={(event) => onChange({ ...step, actor: event.target.value })} placeholder="owner~actor-name" /></label><label>Maximum items<input type="number" min={1} max={1000} value={step.maxItems} onChange={(event) => onChange({ ...step, maxItems: Number(event.target.value) })} /></label><label>Maximum Actor run charge (USD)<input type="number" min={0.01} max={1000} step={0.01} value={step.maxTotalChargeUsd} onChange={(event) => onChange({ ...step, maxTotalChargeUsd: Number(event.target.value) })} /><small>Connect Apify in Settings. Each input item must be an Actor input object. Apify billing terms apply.</small></label></>}
+      {step.type === "filter" && <>
+        <label>Field<input value={step.field} onChange={(event) => onChange({ ...step, field: event.target.value })} placeholder="city or address.city" /></label>
+        <label>Rule<select value={step.operator} onChange={(event) => onChange({ ...step, operator: event.target.value as "equals" | "notEquals" | "exists" })}><option value="equals">Equals</option><option value="notEquals">Does not equal</option><option value="exists">Exists</option></select></label>
+        {step.operator !== "exists" && <label>Value (JSON)<input value={step.value} onChange={(event) => onChange({ ...step, value: event.target.value })} /><small>Use quotes for text, for example {`"Austin"`}; numbers and true/false need no quotes.</small></label>}
+      </>}
       {step.type === "if" && (
         <>
           <label>Field<select value={step.field} onChange={(event) => onChange({ ...step, field: event.target.value })}><option value="" disabled>Pick a field…</option>{fields.map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>
@@ -6890,6 +7032,7 @@ function ResendSetupGuide({ saved }: { saved: boolean }) {
 
 function WhatsNew() {
   const releases = [
+    { version: "2.9.0", items: [{ title: "Scheduled workflows", detail: "Build manual or scheduled workflows with Apify, lead imports and campaign reports." }, { title: "Drip and messaging", detail: "Pace batches, pause and resume runs, and review messages or provider requests that could not be confirmed." }] },
     { version: "2.8.0", items: [{ title: "Google Calendar connection", detail: "Calendar connections work more reliably after Google authorization, with clearer setup instructions and connection feedback." }] },
     { version: "2.7.2", items: [{ title: "Animated Wave logo", detail: "The Wave theme now brings flowing waves into the Open Dialer logo. The Hacker theme is now called Binary." }] },
     { version: "2.7.1", items: [{ title: "Softer Liquid Glass sidebar", detail: "The sidebar has a more consistent, subtle edge across themes." }] },
@@ -7499,7 +7642,7 @@ function Settings({
       { title: "Getting started", items: [{ id: "setup", label: "Setup", icon: BadgeCheck }, { id: "roadmap", label: "Roadmap", icon: Workflow }] },
       { title: "Costs", items: [{ id: "costs", label: "Features & costs", icon: ChartColumn }] },
       { title: "Calling", items: [{ id: "audio", label: "Audio", icon: Volume2 }, { id: "numbers", label: "Phone numbers", icon: Phone }, { id: "transcription", label: "Live transcription", icon: ClipboardList }, { id: "sms", label: "Text messages", icon: MessageSquare }, { id: "voicemail", label: "Voicemail drops", icon: Voicemail }, { id: "booking", label: "Booking link", icon: CalendarPlus }] },
-      { title: "Integrations", items: [{ id: "ai", label: "AI", icon: Sparkles }, { id: "email", label: "Email", icon: Mail }] },
+      { title: "Integrations", items: [{ id: "ai", label: "AI", icon: Sparkles }, { id: "email", label: "Email", icon: Mail }, { id: "apify", label: "Apify", icon: Globe }] },
       { title: "Workspace", items: [{ id: "team", label: "Team", icon: Users }, { id: "fields", label: "Custom fields", icon: SlidersHorizontal }, { id: "logs", label: "Logs", icon: ClipboardList }] },
     ],
     account: [
@@ -8047,6 +8190,23 @@ function LiveCaptions({ callId, disabledReason, order }: { callId?: string; disa
   );
 }
 
+function ApifySettings() {
+  const [configured, setConfigured] = useState(false);
+  const [token, setToken] = useState("");
+  const [message, setMessage] = useState("");
+  const [busy, setBusy] = useState(false);
+  useEffect(() => { void api<{ configured: boolean }>("/api/apify/connection").then((result) => setConfigured(result.configured)).catch((error) => setMessage(error instanceof Error ? error.message : "Couldn't load Apify settings.")); }, []);
+  const change = async (method: "PUT" | "DELETE") => {
+    setBusy(true); setMessage("");
+    try {
+      const result = await api<{ configured: boolean }>("/api/apify/connection", { method, ...(method === "PUT" ? { body: JSON.stringify({ token }) } : {}) });
+      setConfigured(result.configured); setToken(""); setMessage(method === "PUT" ? "API token saved. It has not been verified with Apify." : "API token removed.");
+    } catch (error) { setMessage(error instanceof Error ? error.message : "Couldn't change Apify settings."); }
+    finally { setBusy(false); }
+  };
+  return <section className="settings-panel"><span className="panel-kicker">Integrations</span><h2>Apify</h2><p>Save an API token for this workspace. Apify may charge for Actor runs.</p><p>{configured ? "A token is saved." : "No token saved."}</p><div className="flow-step-settings"><label>API token<input type="password" autoComplete="off" value={token} onChange={(event) => setToken(event.target.value)} placeholder={configured ? "Enter a new token to replace it" : "Apify API token"} /></label></div><div className="settings-actions"><button type="button" className="primary-button" disabled={busy || !token.trim()} onClick={() => void change("PUT")}>Save token</button>{configured && <button type="button" className="quiet-button" disabled={busy} onClick={() => void change("DELETE")}>Remove token</button>}</div>{message && <p role="status">{message}</p>}</section>;
+}
+
 function AiSettings({ ai, enabled, onRefresh, onNotice }: { ai: State["ai"]; enabled: boolean; onRefresh: () => Promise<unknown>; onNotice: (message: string) => void }) {
   const [provider, setProvider] = useState(ai?.provider || "groq");
   const [model, setModel] = useState(ai?.model || aiModels[ai?.provider || "groq"]);
@@ -8271,6 +8431,7 @@ function SettingsPanel({
     );
   }
   if (page === "ai") return <AiSettings ai={ai} enabled={featuresOf(fullState).ai} onRefresh={onRefresh} onNotice={onNotice} />;
+  if (page === "apify") return <ApifySettings />;
   if (page === "transcription" || page === "sms") return <FeatureSettings page={page} state={fullState} onRefresh={onRefresh} onNotice={onNotice} />;
   if (page === "voicemail") return <section className="settings-panel"><span className="panel-kicker">Calling</span><h2>Voicemail drops</h2><p>Record and manage voicemail messages, then choose which recording to use for each campaign.</p><button type="button" className="quiet-button" onClick={onOpenVoicemails}>Manage voicemails</button></section>;
   if (page === "costs") return <CostsSettings state={fullState} />;

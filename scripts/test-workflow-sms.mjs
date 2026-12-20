@@ -1,0 +1,16 @@
+import assert from 'node:assert/strict';
+import { prepareSmsAttempt, confirmSmsSubmitted, resolveSmsAttempt, finishSmsAttempt } from '../workflow-sms.mjs';
+const info = { attemptId: 'try_1', nodeId: 'sms_1', leadId: 'lead_1', to: '+12025550123', text: 'Hello' };
+const pending = prepareSmsAttempt(null, info);
+assert.equal(pending.phase, 'uncertain');
+assert.throws(() => prepareSmsAttempt(pending, info), /do not send/);
+assert.throws(() => finishSmsAttempt(pending, info.attemptId), /not ready/);
+assert.throws(() => confirmSmsSubmitted(pending, 'different', `SM${'a'.repeat(32)}`), /ownership/);
+assert.throws(() => confirmSmsSubmitted(pending, info.attemptId, 'bad'), /valid/);
+const submitted = confirmSmsSubmitted(pending, info.attemptId, `SM${'a'.repeat(32)}`);
+assert.equal(finishSmsAttempt(submitted, info.attemptId).result, 'submitted');
+assert.equal(resolveSmsAttempt(pending, info.attemptId, 'skip').phase, 'skipped');
+assert.equal(resolveSmsAttempt(pending, info.attemptId, 'submitted', `SM${'b'.repeat(32)}`).phase, 'submitted');
+assert.throws(() => resolveSmsAttempt(submitted, info.attemptId, 'skip'), /no longer/);
+assert.throws(() => prepareSmsAttempt(null, { ...info, to: 'invalid' }), /Invalid/);
+console.log('Workflow SMS uncertain-send transition tests passed.');

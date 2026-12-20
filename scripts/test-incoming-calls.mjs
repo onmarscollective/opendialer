@@ -1,3 +1,4 @@
+import { copyServerModules } from './test-server-modules.mjs';
 import assert from "node:assert/strict";
 import { createCipheriv, createHash, createHmac } from "node:crypto";
 import { mkdtempSync, mkdirSync, copyFileSync, symlinkSync, writeFileSync } from "node:fs";
@@ -10,6 +11,7 @@ const root = resolve(import.meta.dirname, "..");
 const dir = mkdtempSync(join(tmpdir(), "open-dialer-incoming-test-"));
 copyFileSync(join(root, "server.mjs"), join(dir, "server.mjs"));
 copyFileSync(join(root, "file-storage.mjs"), join(dir, "file-storage.mjs"));
+copyServerModules(dir);
 symlinkSync(join(root, "node_modules"), join(dir, "node_modules"), process.platform === "win32" ? "junction" : "dir");
 mkdirSync(join(dir, "data"));
 writeFileSync(join(dir, "mock-fetch.mjs"), `const original = globalThis.fetch; globalThis.fetch = (url, options) => String(url).startsWith('https://api.twilio.com/2010-04-01/Accounts/') && String(url).endsWith('.mp3') ? Promise.resolve(new Response('test-audio', { status: 200, headers: { 'content-type': 'audio/mpeg' } })) : original(url, options);`);

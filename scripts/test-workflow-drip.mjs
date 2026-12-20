@@ -1,0 +1,18 @@
+import assert from 'node:assert/strict';
+import { createDripState, takeDripBatch } from '../workflow-drip.mjs';
+const items = [{ id: 1 }, { id: 2 }, { id: 3 }, { id: 4 }, { id: 5 }];
+let state = createDripState(items, { batchSize: 2, minMinutes: 5, maxMinutes: 10 }, 1000);
+let batch = takeDripBatch(state, 1000, () => 7);
+assert.deepEqual(batch.items.map((item) => item.id), [1, 2]);
+assert.equal(batch.next.nextAt, 421000);
+state = JSON.parse(JSON.stringify(batch.next));
+assert.deepEqual(takeDripBatch(state, 420999).items, []);
+batch = takeDripBatch(state, 421000, () => 5);
+assert.deepEqual(batch.items.map((item) => item.id), [3, 4]);
+state = JSON.parse(JSON.stringify(batch.next));
+batch = takeDripBatch(state, 721000);
+assert.deepEqual(batch.items.map((item) => item.id), [5]);
+assert.equal(batch.done, true);
+assert.throws(() => createDripState(items, { batchSize: 1, minMinutes: 10, maxMinutes: 5 }), /interval/);
+assert.throws(() => takeDripBatch({ ...state, batchSize: 0 }, 721000), /state/);
+console.log('Drip batch timing and serialized recovery passed.');

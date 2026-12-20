@@ -16,6 +16,9 @@ export const roadmap: { stage: string; note: string; items: RoadmapItem[] }[] = 
     stage: "Planned",
     note: "Other improvements on the roadmap.",
     items: [
+      { title: "Scheduled lead gathering", detail: "Run automations on a schedule, gather local businesses through Apify, check for duplicates, and add leads to a campaign." },
+      { title: "Drip node", detail: "Pace contacts through workflow steps with fixed or randomized intervals, and offer a configurable SMS drip template." },
+      { title: "Provider referral programs", detail: "Explore referral programs for services used with Open Dialer, including Apify, Twilio and AI providers." },
       { title: "Text attachments and opt-outs", detail: "Improve support for message attachments and opt-out handling in Unibox." },
       { title: "More email options", detail: "Explore additional email providers and broader inbox support.", undecided: true },
       { title: "Reply summaries and sorting", detail: "Explore summaries and ways to sort replies by interest or opt-out intent." },

@@ -1,3 +1,4 @@
+import { copyServerModules } from './test-server-modules.mjs';
 import assert from "node:assert/strict";
 import { createCipheriv, createHash, createHmac } from "node:crypto";
 import { mkdtempSync, mkdirSync, copyFileSync, symlinkSync, writeFileSync } from "node:fs";
@@ -11,6 +12,7 @@ const root = resolve(import.meta.dirname, "..");
 const dir = mkdtempSync(join(tmpdir(), "open-dialer-sms-automation-"));
 copyFileSync(join(root, "server.mjs"), join(dir, "server.mjs"));
 copyFileSync(join(root, "file-storage.mjs"), join(dir, "file-storage.mjs"));
+copyServerModules(dir);
 symlinkSync(join(root, "node_modules"), join(dir, "node_modules"), process.platform === "win32" ? "junction" : "dir");
 mkdirSync(join(dir, "data"));
 writeFileSync(join(dir, "mock.mjs"), `let count = 0; const original = globalThis.fetch; globalThis.fetch = async (url, options) => { if (!String(url).includes('api.twilio.com')) return original(url, options); return Response.json({sid: 'SM' + String(++count).padStart(32, '0')}); };`);
@@ -64,9 +66,11 @@ try {
   await webhook(smsUrl, { ...sms, MessageSid: `SM${"a".repeat(32)}`, From: "+12025550102" });
   state = await api("/api/state");
   assert.equal(state.messages.filter((item) => item.direction === "outgoing").length, 1);
+  assert.equal(state.leads.find((lead) => lead.id === "lead_test").dnc, true, "STOP marks the lead Do Not Call");
+  assert(state.dncNumbers.includes("2025550100"), "STOP adds the number to the suppression list");
   assert(state.activity.some((item) => item.action === "Automation text skipped"));
   await api("/api/calls/record", "POST", { leadId: "lead_test", outcome: "Callback", note: "" });
   state = await api("/api/state");
-  assert(state.messages.some((item) => item.direction === "outgoing" && item.body === "Outcome text"));
+  assert(!state.messages.some((item) => item.direction === "outgoing" && item.body === "Outcome text"), "STOP prevents later automated texts");
   console.log("SMS automations: received-text condition, history, deduplication, opt-outs, matching, suppression and other triggers passed.");
 } finally { server.kill(); }
