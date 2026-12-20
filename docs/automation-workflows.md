@@ -2,6 +2,8 @@
 
 In **Automations**, choose **New automation**, then select **Manual trigger** or **Schedule**. These workflows start without a lead or campaign. Add nodes using the plus on a node and connect their outputs on the canvas. A scheduled workflow starts off; set its time zone and turn it on when it is ready.
 
+You can also start from a template: **Find local business leads**, **Send texts gradually**, or **Email a campaign report**. Selecting one creates an independent, editable workflow. Open each node and supply the Actor inputs, campaigns, message, or recipient it needs before running or enabling it. The scheduled templates start turned off. The lead template's field mapping is an example; adjust it for your chosen Actor's output. SMS, email, and Apify use connected providers and can incur charges.
+
 ## Gather leads with Apify
 
 1. In **Settings → Apify**, save the workspace's API token. The token is encrypted and is not returned to the browser. Saving it does not verify it with Apify.

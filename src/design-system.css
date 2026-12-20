@@ -1615,6 +1615,8 @@ html[data-theme="dark"] :is(.home-wins-chart__line, .home-wins-chart__point) { s
 
 /* Automations canvas (workflow style): dotted grid, rounded nodes with an icon block, curved wires between them. */
 .flow-page { display: grid; gap: var(--space-4); min-width: 0; }
+.flow-page.is-fullscreen { position: fixed; inset: 0; z-index: 70; display: flex; flex-direction: column; box-sizing: border-box; padding: var(--space-4); overflow: auto; background: var(--color-canvas, var(--color-surface)); color: var(--color-text); }
+.flow-page.is-fullscreen .flow-board { flex: 1 0 300px; height: auto; min-height: 300px; }
 .flow-canvas { display: grid; gap: var(--space-6, 32px); padding: var(--space-6, 32px) var(--space-5); overflow-x: auto; border: 1px solid var(--color-border); border-radius: var(--radius-surface); background-color: var(--color-surface); background-image: radial-gradient(var(--color-border-strong) 1px, transparent 1.2px); background-size: 20px 20px; }
 .flow-node { position: relative; display: flex; flex: none; width: 232px; height: 64px; align-items: center; gap: var(--space-3); padding: 0 var(--space-3) 0 0; overflow: hidden; border: 1px solid var(--color-border-strong); border-radius: 12px; background: var(--color-surface-raised); color: var(--color-text); font: inherit; text-align: left; box-shadow: 0 1px 2px rgba(0, 0, 0, 0.12); }
 button.flow-node { cursor: pointer; transition: border-color 120ms ease, transform 120ms ease; }
@@ -1681,6 +1683,8 @@ button.flow-node:hover { border-color: var(--color-accent-text); transform: tran
 .flow-add { display: grid; flex: none; place-items: center; width: 44px; height: 44px; border: 1px dashed var(--color-border-strong); border-radius: 10px; background: var(--color-surface); color: var(--color-text-muted); cursor: pointer; }
 .flow-add:hover { border-color: var(--color-accent-text); color: var(--color-accent-text); }
 .flow-options { display: grid; gap: var(--space-2); }
+.flow-options__heading { margin: var(--space-3) 0 0; color: var(--color-text); font-size: var(--font-size-body); }
+.flow-options__hint { margin: 0 0 var(--space-1); color: var(--color-text-muted); font-size: var(--font-size-label); }
 .flow-search { display: flex; align-items: center; gap: var(--space-2); min-width: 0; padding: 0 var(--space-3); border: 1px solid var(--color-border-strong); border-radius: var(--radius-control); background: var(--color-input, var(--color-surface)); color: var(--color-text-muted); }
 .flow-search input { width: 100%; min-width: 0; min-height: 40px; padding: 0; border: 0; outline: 0; background: transparent; color: var(--color-text); font: inherit; }
 .flow-search:focus-within { border-color: var(--color-accent-text); }

@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.9.1
+
+- Add editable templates for finding leads with Apify, pacing text messages, and emailing campaign reports.
+- Expand the automation editor to fill the screen.
+
 ## 2.9.0
 
 - Add manual and scheduled data workflows, with configurable nodes for Apify Actors, field mapping, lead imports, pipeline updates and cross-campaign reports.
