@@ -1681,6 +1681,13 @@ button.flow-node:hover { border-color: var(--color-accent-text); transform: tran
 .flow-add { display: grid; flex: none; place-items: center; width: 44px; height: 44px; border: 1px dashed var(--color-border-strong); border-radius: 10px; background: var(--color-surface); color: var(--color-text-muted); cursor: pointer; }
 .flow-add:hover { border-color: var(--color-accent-text); color: var(--color-accent-text); }
 .flow-options { display: grid; gap: var(--space-2); }
+.flow-search { display: flex; align-items: center; gap: var(--space-2); min-width: 0; padding: 0 var(--space-3); border: 1px solid var(--color-border-strong); border-radius: var(--radius-control); background: var(--color-input, var(--color-surface)); color: var(--color-text-muted); }
+.flow-search input { width: 100%; min-width: 0; min-height: 40px; padding: 0; border: 0; outline: 0; background: transparent; color: var(--color-text); font: inherit; }
+.flow-search:focus-within { border-color: var(--color-accent-text); }
+.flow-results { max-height: 240px; overflow: auto; padding: var(--space-3); border: 1px solid var(--color-border); border-radius: var(--radius-control); background: var(--color-surface); }
+.flow-results summary { cursor: pointer; font-weight: 600; }
+.flow-results div { margin-top: var(--space-3); }
+.flow-results pre { max-height: 160px; overflow: auto; margin: var(--space-2) 0 0; padding: var(--space-2); border-radius: var(--radius-control); background: var(--color-input, var(--color-surface-raised)); font-size: var(--font-size-meta); }
 .flow-option { display: flex; align-items: center; gap: var(--space-3); padding: var(--space-3); border: 1px solid var(--color-border); border-radius: var(--radius-control); background: var(--color-surface-raised); color: var(--color-text); font: inherit; text-align: left; cursor: pointer; }
 .flow-option:hover { border-color: var(--color-accent-text); }
 .flow-option > span:last-child { display: grid; gap: 2px; }
@@ -1694,6 +1701,8 @@ button.flow-node:hover { border-color: var(--color-accent-text); transform: tran
 .flow-outcomes legend { margin-bottom: var(--space-2); color: var(--color-text-muted); font-size: var(--font-size-meta); }
 .flow-outcomes label { display: flex; align-items: center; gap: var(--space-2); font-size: var(--font-size-body); }
 .flow-step-settings { display: grid; gap: var(--space-3); }
+.flow-value-row { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); padding: var(--space-2); border: 1px solid var(--color-border); border-radius: var(--radius-control); }
+.flow-value-row span { display: grid; min-width: 0; overflow-wrap: anywhere; }
 .flow-step-settings label { display: grid; gap: var(--space-1); font-size: var(--font-size-meta); font-weight: 600; }
 .flow-step-settings select, .flow-step-settings input, .flow-step-settings textarea { min-height: 36px; padding: var(--space-2); border: 1px solid var(--color-border-strong); border-radius: var(--radius-control); background: var(--color-input, var(--color-surface)); color: var(--color-text); font: inherit; font-weight: 400; }
 .flow-step-settings small { color: var(--color-text-muted); font-size: var(--font-size-label); font-weight: 400; }

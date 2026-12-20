@@ -1,3 +1,4 @@
+import { copyServerModules } from './test-server-modules.mjs';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { copyFileSync, mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from 'node:fs';
@@ -8,6 +9,7 @@ import { pathToFileURL } from 'node:url';
 const root=resolve(import.meta.dirname,'..'), dir=mkdtempSync(join(tmpdir(),'open-dialer-calendar-'));
 copyFileSync(join(root,'server.mjs'),join(dir,'server.mjs'));
 copyFileSync(join(root,'file-storage.mjs'),join(dir,'file-storage.mjs'));
+copyServerModules(dir);
 symlinkSync(join(root,'node_modules'),join(dir,'node_modules'),process.platform==='win32'?'junction':'dir');
 mkdirSync(join(dir,'data'));
 writeFileSync(join(dir,'mock.mjs'), `const original=globalThis.fetch; globalThis.fetch=async (input,opts={})=>{const u=String(input); if(u==='https://oauth2.googleapis.com/token') { if(opts.body?.get('code')==='bad') return Response.json({error:'invalid_grant'},{status:400}); return Response.json({access_token:'fake-access',refresh_token:'fake-refresh',scope:'https://www.googleapis.com/auth/calendar.events https://www.googleapis.com/auth/calendar.calendarlist.readonly'}); } if(u.includes('/users/me/calendarList/')) return Response.json({accessRole:'owner'}); if(u.includes('/users/me/calendarList?')) return Response.json({items:[{id:'primary@example.test',summary:'My calendar',primary:true,accessRole:'owner'}]}); if(u.includes('/events?') && opts.method==='POST'){const body=JSON.parse(opts.body); if(body.attendees || !u.includes('sendUpdates=none')) throw Error('Must not invite guests'); return Response.json({id:'created'}); } if(u.includes('/events?')) return Response.json({items:[{id:'one',summary:'Meeting',start:{dateTime:'2026-12-12T10:00:00Z'},end:{dateTime:'2026-12-12T11:00:00Z'}}]}); return original(input,opts);};`);

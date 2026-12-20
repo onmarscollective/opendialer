@@ -1,3 +1,4 @@
+import { copyServerModules } from './test-server-modules.mjs';
 import assert from 'node:assert/strict';
 import {spawn} from 'node:child_process';
 import {mkdtempSync,copyFileSync,symlinkSync,readFileSync} from 'node:fs';
@@ -5,6 +6,7 @@ import {tmpdir} from 'node:os';
 import {join,resolve} from 'node:path';
 const dir=mkdtempSync(join(tmpdir(),'od-file-coordination-'));
 copyFileSync('server.mjs',join(dir,'server.mjs'));copyFileSync('file-storage.mjs',join(dir,'file-storage.mjs'));
+copyServerModules(dir);
 symlinkSync(resolve('node_modules'),join(dir,'node_modules'),process.platform==='win32'?'junction':'dir');
 const ports=[55075,55076],bases=ports.map(p=>`http://127.0.0.1:${p}`), servers=ports.map(p=>spawn(process.execPath,['server.mjs'],{cwd:dir,env:{...process.env,DATABASE_URL:'',PORT:String(p),OPEN_DIALER_ENCRYPTION_KEY:'file-coordination-test-key-1234567890123'},stdio:['ignore','pipe','pipe']}));
 for(const p of servers)p.stderr.on('data',d=>process.stderr.write(d));

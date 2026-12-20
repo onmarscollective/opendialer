@@ -41,7 +41,7 @@ Optional paid services and their costs are listed in Settings.
 - **Leads and pipeline:** CSV import with column mapping, stages, follow-ups and tasks, do-not-call list, call history
   with export.
 - **Automations:** triggers like a received text from a matched lead, call outcome, finished transcript or answered qualifiers, then steps such as wait,
-  send email, send text, Ask AI, move stage and follow up. Branch on individual qualifier answers or whether all were met.
+  send email, send text, Ask AI, move stage and follow up. Manual and scheduled workflows can also pass structured data between nodes, run Apify Actors, import leads and pace actions with Drip. See the [workflow guide](docs/automation-workflows.md).
 - **Unibox:** texts and Gmail conversations with your leads in one inbox. Each conversation shows the lead, the campaign it
   was sent from and the lead's stage; replies keep the campaign. Text media attachments and email from outside Open
   Dialer threads are not imported.

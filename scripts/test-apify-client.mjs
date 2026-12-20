@@ -1,0 +1,23 @@
+import assert from 'node:assert/strict';
+import { startActor, getActorRun, getDatasetItems, isPermanentDatasetError } from '../apify-client.mjs';
+const calls = [];
+const fake = async (url, options) => {
+  calls.push({ url, options });
+  if (url.includes('/acts/')) return { ok: true, json: async () => ({ data: { id: 'run1', defaultDatasetId: 'dataset1' } }) };
+  if (url.includes('/actor-runs/')) return { ok: true, json: async () => ({ data: { status: 'SUCCEEDED' } }) };
+  return { ok: true, json: async () => [{ name: 'Business' }] };
+};
+const args = { token: 'secret-token', actor: 'owner~actor', input: { search: 'plumbers' }, maxItems: 10, maxTotalChargeUsd: 5 };
+assert.deepEqual(await startActor(args, fake), { runId: 'run1', datasetId: 'dataset1' });
+assert.equal(calls[0].options.headers.authorization, 'Bearer secret-token');
+assert.ok(!calls[0].url.includes('secret-token'));
+assert.match(calls[0].url, /maxTotalChargeUsd=5/);
+assert.equal(await getActorRun({ token: args.token, runId: 'run1' }, fake), 'SUCCEEDED');
+assert.deepEqual(await getDatasetItems({ token: args.token, datasetId: 'dataset1', limit: 10 }, fake), [{ name: 'Business' }]);
+await assert.rejects(() => startActor({ ...args, actor: '../bad' }, fake), /identifier/);
+await assert.rejects(() => startActor({ ...args, maxTotalChargeUsd: 0 }, fake), /spending limit/);
+await assert.rejects(() => getDatasetItems({ token: args.token, datasetId: 'dataset1', limit: 1001 }, fake), /limit/);
+await assert.rejects(() => startActor(args, async () => ({ ok: false, status: 402 })), (error) => error.status === 402 && error.message === 'Apify request failed (HTTP 402).');
+assert.equal(isPermanentDatasetError(new Error('Workflow run is too large.')), true);
+assert.equal(isPermanentDatasetError(new Error('Network timeout')), false);
+console.log('Apify client tests passed.');

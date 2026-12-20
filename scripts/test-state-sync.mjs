@@ -1,3 +1,4 @@
+import { copyServerModules } from './test-server-modules.mjs';
 import assert from "node:assert/strict";
 import { copyFileSync, mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
@@ -11,6 +12,7 @@ const root = resolve(import.meta.dirname, "..");
 const dir = mkdtempSync(join(tmpdir(), "open-dialer-state-test-"));
 copyFileSync(join(root, "server.mjs"), join(dir, "server.mjs"));
 copyFileSync(join(root, "file-storage.mjs"), join(dir, "file-storage.mjs"));
+copyServerModules(dir);
 copyFileSync(join(root, "posthog-diagnostics.mjs"), join(dir, "posthog-diagnostics.mjs"));
 symlinkSync(join(root, "node_modules"), join(dir, "node_modules"), process.platform === "win32" ? "junction" : "dir");
 mkdirSync(join(dir, "data"));

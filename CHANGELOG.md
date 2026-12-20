@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.9.0
+
+- Add manual and scheduled data workflows, with configurable nodes for Apify Actors, field mapping, lead imports, pipeline updates and cross-campaign reports.
+- Add Drip batching with fixed or randomized delays, pause and resume, and recovery across restarts.
+- Add workflow email and text actions, record confirmed messages in Unibox, and suppress numbers that send STOP.
+- Store Apify tokens encrypted per workspace and surface uncertain provider requests for review instead of automatically retrying them.
+
 ## 2.8.5
 
 - Temporarily hide Calendar while its layout is being improved. Existing connections are preserved.

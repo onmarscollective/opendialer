@@ -1,6 +1,20 @@
-export type AutomationTrigger = "lead" | "outcome" | "voicemail" | "transcribed" | "qualified" | "sms_received";
+export type AutomationTrigger = "lead" | "outcome" | "voicemail" | "transcribed" | "qualified" | "sms_received" | "manual" | "schedule";
 export type ConditionOp = "is" | "is not" | "contains" | "is empty" | "is not empty";
 export type AutomationStep =
+  | { type: "set"; json: string }
+  | { type: "filter"; field: string; operator: "equals" | "notEquals" | "exists"; value: string }
+  | { type: "get_leads"; campaignsField: string }
+  | { type: "campaign_report"; campaignsField: string }
+  | { type: "split"; field: string }
+  | { type: "collect" }
+  | { type: "map_fields"; json: string }
+  | { type: "import_leads"; campaign: string }
+  | { type: "stage_leads"; stage: string }
+  | { type: "suppress_leads" }
+  | { type: "send_text"; text: string }
+  | { type: "send_email"; to: string; subject: string; body: string }
+  | { type: "drip"; batchSize: number; minMinutes: number; maxMinutes: number }
+  | { type: "apify"; actor: string; maxItems: number; maxTotalChargeUsd: number }
   | { type: "if"; field: string; op: ConditionOp; value: string }
   | { type: "say"; text: string }
   | { type: "ask"; prompt: string; field: string }
@@ -13,7 +27,7 @@ export type AutomationStep =
   | { type: "followup"; days: number };
 export type FlowNode = { id: string; step: AutomationStep | null; x: number; y: number };
 export type FlowEdge = { from: string; port: "out" | "yes" | "no"; to: string };
-export type Automation = { id: string; name: string; on: boolean; trigger: AutomationTrigger; triggers?: AutomationTrigger[]; campaigns?: string[]; outcomes?: string[]; nodes?: FlowNode[]; edges?: FlowEdge[]; steps?: AutomationStep[] };
+export type Automation = { id: string; name: string; on: boolean; trigger: AutomationTrigger; triggers?: AutomationTrigger[]; campaigns?: string[]; outcomes?: string[]; nodes?: FlowNode[]; edges?: FlowEdge[]; steps?: AutomationStep[]; schedule?: { cron: string; timezone: string; nextAt?: number; lastRun?: { at: string; status: string; error?: string; nodes?: number } } };
 
 export const automationTriggers = (item: Automation): AutomationTrigger[] => item.triggers?.length ? item.triggers : [item.trigger];
 
