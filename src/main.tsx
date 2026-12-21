@@ -2168,7 +2168,7 @@ function App() {
           />
         )}
         {screen === "scripts" && <ScriptsPage leads={state.leads} calls={state.calls} settings={state.campaignSettings || {}} campaign={allPicked ? "" : singleCampaign} onPick={setCampaign} onEdit={editCampaign} onChanged={async (message) => { await refresh(); setNotice(message); }} />}
-        {screen === "automations" && <AutomationsPage actionHost={pageActions} automations={state.automations || []} scheduled={state.me.role === "owner" ? state.scheduled || [] : []} leads={state.leads} settings={state.campaignSettings || {}} vault={state.voicemails || []} onRefresh={refresh} onOpenVault={() => setScreen("voicemails")} />}
+        {screen === "automations" && <AutomationsPage emailProvider={state.gmail ? "Gmail" : state.email?.saved || state.email?.envFallback ? "Resend" : undefined} actionHost={pageActions} automations={state.automations || []} scheduled={state.me.role === "owner" ? state.scheduled || [] : []} leads={state.leads} settings={state.campaignSettings || {}} vault={state.voicemails || []} onRefresh={refresh} onOpenVault={() => setScreen("voicemails")} />}
         {screen === "voicemails" && <VoicemailsPage actionHost={pageActions} vault={state.voicemails || []} automations={state.automations || []} settings={state.campaignSettings || {}} campaigns={campaigns} defaultCampaign={singleCampaign} onRefresh={refresh} onNotice={setNotice} />}
         {screen === "campaigns" && (
           <Campaigns
@@ -5717,7 +5717,7 @@ function AutomationExport({ item }: { item: Automation }) {
 
 // The Automations page: every automation in the workspace. New ones start by picking a trigger, then open on the
 // canvas, where the trigger node says which campaigns it listens to.
-function AutomationsPage({ actionHost, automations, scheduled, leads, settings, vault, onRefresh, onOpenVault }: { actionHost: HTMLElement | null; automations: Automation[]; scheduled: NonNullable<State["scheduled"]>; leads: Lead[]; settings: Record<string, CampaignSettings>; vault: Recording[]; onRefresh: () => Promise<unknown>; onOpenVault: () => void }) {
+function AutomationsPage({ emailProvider, actionHost, automations, scheduled, leads, settings, vault, onRefresh, onOpenVault }: { emailProvider?: "Gmail" | "Resend"; actionHost: HTMLElement | null; automations: Automation[]; scheduled: NonNullable<State["scheduled"]>; leads: Lead[]; settings: Record<string, CampaignSettings>; vault: Recording[]; onRefresh: () => Promise<unknown>; onOpenVault: () => void }) {
   const [openId, setOpenId] = useState<string | null>(null);
   const [visibleAutomations, setVisibleAutomations] = useState(20);
   // A new automation opens at once, before the save comes back.
@@ -5767,7 +5767,7 @@ function AutomationsPage({ actionHost, automations, scheduled, leads, settings, 
   const open = list.find((item) => item.id === openId) || (created?.id === openId ? created : undefined);
   if (open) {
     return (
-      <AutomationEditor key={open.id} automation={open} leads={leads} settings={settings} vault={vault} error={error}
+      <AutomationEditor key={open.id} emailProvider={emailProvider} automation={open} leads={leads} settings={settings} vault={vault} error={error}
         onBack={() => setOpenId(null)}
         onSave={(next) => save(list.some((item) => item.id === next.id) ? list.map((item) => (item.id === next.id ? next : item)) : [...list, next])}
         onDelete={() => { setOpenId(null); void save(list.filter((item) => item.id !== open.id)); }}
@@ -5823,7 +5823,7 @@ function AutomationsPage({ actionHost, automations, scheduled, leads, settings, 
             <h3 className="flow-options__heading">Start with a template</h3>
             <p className="flow-options__hint">Each template creates an editable copy. Configure its steps before running or turning it on.</p>
             {automationTemplates.map((template) => <button type="button" className="flow-option" key={template.id} onClick={() => createItem(createAutomationFromTemplate(template, `au_${Date.now()}`, Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC"))}>
-              <span className="flow-option__icon flow-option__icon--action" aria-hidden="true">{template.id === "apify-leads" ? <Globe size={18} /> : template.id === "drip-sms" ? <MessageSquare size={18} /> : <ChartColumn size={18} />}</span>
+              <span className="flow-option__icon flow-option__icon--action" aria-hidden="true">{template.id === "apify-leads" ? <AutomationProviderIcon name="Apify" /> : template.id === "drip-sms" ? <AutomationProviderIcon name="Twilio" /> : <ChartColumn size={18} />}</span>
               <span><b>{template.name}</b><small>{template.detail}</small></span>
             </button>)}
             <h3 className="flow-options__heading">Start from scratch</h3>
@@ -5831,7 +5831,7 @@ function AutomationsPage({ actionHost, automations, scheduled, leads, settings, 
               const Icon = triggerInfo[trigger].icon;
               return (
                 <button type="button" className="flow-option" key={trigger} onClick={() => create(trigger)}>
-                  <span className="flow-option__icon flow-option__icon--trigger" aria-hidden="true"><Icon size={18} /></span>
+                  <span className="flow-option__icon flow-option__icon--trigger" aria-hidden="true">{trigger === "sms_received" ? <AutomationProviderIcon name="Twilio" /> : <Icon size={18} />}</span>
                   <span><b>{triggerInfo[trigger].title}</b><small>{triggerInfo[trigger].detail}</small></span>
                 </button>
               );
@@ -5848,21 +5848,33 @@ function AutomationsPage({ actionHost, automations, scheduled, leads, settings, 
 // The automation editor, n8n style: nodes on a canvas you pan and zoom. Drag from a node's output dot to another
 // node to connect them (one output can feed several nodes); an If has Yes and No outputs. The + on an output adds a
 // node already connected there. Loops are refused. Clicking a node opens its settings on the right.
+// Apify symbol from https://apify.com/resources/brand; email glyphs share Unibox's provider icons.
+type AutomationEmailProvider = "Gmail" | "Resend";
+function AutomationProviderIcon({ name }: { name: "Apify" | "Twilio" | AutomationEmailProvider }) {
+  return <span className="flow-provider-icon" title={name}>{name === "Apify" || name === "Twilio" ? <img src={name === "Apify" ? "/apify-symbol.svg" : "/twilio-symbol.svg"} alt="" /> : <ChannelIcon name={name} />}</span>;
+}
+function AutomationStepIcon({ type, emailProvider }: { type: AutomationStep["type"]; emailProvider?: AutomationEmailProvider }) {
+  if (type === "apify") return <AutomationProviderIcon name="Apify" />;
+  if (type === "sms" || type === "send_text") return <AutomationProviderIcon name="Twilio" />;
+  if ((type === "email" || type === "send_email") && emailProvider) return <AutomationProviderIcon name={emailProvider} />;
+  const Icon = stepInfo[type].icon;
+  return <Icon size={18} aria-hidden="true" />;
+}
 type FlowCardData = { id: string };
-const FlowContext = createContext<{ draft: Automation; vault: Recording[]; selected: string | null; onAdd: (id: string, port: FlowEdge["port"]) => void } | null>(null);
+const FlowContext = createContext<{ draft: Automation; vault: Recording[]; emailProvider?: AutomationEmailProvider; selected: string | null; onAdd: (id: string, port: FlowEdge["port"]) => void } | null>(null);
 function FlowCard({ id }: { id: string }) {
   const flow = useContext(FlowContext)!;
   const node = flow.draft.nodes?.find((entry) => entry.id === id);
   if (!node) return null;
   const step = node.step;
-  const Icon = step ? stepInfo[step.type].icon : triggerInfo[flow.draft.trigger].icon;
+  const Icon = triggerInfo[flow.draft.trigger].icon;
   const kind = !step ? "trigger" : step.type === "if" || step.type === "filter" ? "switch" : "action";
   const ports: [FlowEdge["port"], string][] = step?.type === "if" || step?.type === "filter" ? [["yes", "Yes"], ["no", "No"]] : [["out", ""]];
   return (
     <div className={`flow-card${flow.selected === id ? " is-selected" : ""}`}>
       {step && <Handle type="target" position={Position.Left} className="flow-handle" />}
       <div className={`flow-node flow-node--${kind}${step && !stepReady(step) ? " is-unfinished" : ""}`}>
-        <span className="flow-node__icon" aria-hidden="true"><Icon size={18} /></span>
+        <span className="flow-node__icon" aria-hidden="true">{step ? <AutomationStepIcon type={step.type} emailProvider={flow.emailProvider} /> : flow.draft.trigger === "sms_received" ? <AutomationProviderIcon name="Twilio" /> : <Icon size={18} />}</span>
         <span className="flow-node__text"><b>{step ? stepInfo[step.type].title : automationTriggers(flow.draft).map((trigger) => triggerInfo[trigger].title).join(" or ")}</b><small>{step ? stepSummary(step, flow.vault) : triggerSummary(flow.draft)}</small></span>
       </div>
       {ports.map(([port, label], index) => {
@@ -5882,7 +5894,7 @@ const flowNodeTypes = { card: ({ id }: { id: string }) => <FlowCard id={id} /> }
 const toFlowNode = (node: FlowNode) => ({ id: node.id, type: "card", position: { x: node.x, y: node.y }, data: { id: node.id } as FlowCardData, deletable: node.id !== "trigger" });
 const toFlowEdge = (edge: FlowEdge) => ({ id: `${edge.from}:${edge.port}:${edge.to}`, source: edge.from, sourceHandle: edge.port, target: edge.to, className: `flow-edge flow-edge--${edge.port}` });
 
-function AutomationEditor({ automation, leads: allLeads, settings: allSettings, vault, error, onBack, onSave, onDelete, onOpenVault }: { automation: Automation; leads: Lead[]; settings: Record<string, CampaignSettings>; vault: Recording[]; error: string | null; onBack: () => void; onSave: (next: Automation) => Promise<boolean>; onDelete: () => void; onOpenVault: () => void }) {
+function AutomationEditor({ emailProvider, automation, leads: allLeads, settings: allSettings, vault, error, onBack, onSave, onDelete, onOpenVault }: { emailProvider?: AutomationEmailProvider; automation: Automation; leads: Lead[]; settings: Record<string, CampaignSettings>; vault: Recording[]; error: string | null; onBack: () => void; onSave: (next: Automation) => Promise<boolean>; onDelete: () => void; onOpenVault: () => void }) {
   const [draft, setDraft] = useState<Automation>(() => { const { steps: _old, ...rest } = automation; return { ...rest, ...flowGraph(automation) }; });
   const [fullScreen, setFullScreen] = useState(false);
   const nodes = draft.nodes || [];
@@ -5984,7 +5996,7 @@ function AutomationEditor({ automation, leads: allLeads, settings: allSettings, 
         {workflowRuns.filter((run) => run.automationId === draft.id).slice(0, 5).map((run) => <div className="automation-review__job" key={run.id}><span>Run: <StatusSignal tone={run.status === "completed" ? "good" : run.status === "failed" ? "error" : run.status === "uncertain" || run.unresolved ? "warning" : "neutral"}>{run.status}</StatusSignal>{run.error ? ` · ${run.error}` : ""}{run.status === "uncertain" || run.unresolved ? ` · ${run.channel === "text" ? "The text may have been sent. Check Twilio" : run.channel === "email" ? "The email may have been sent. Check your email provider" : "Apify may have started. Check Apify"} and ensure any old server request has stopped before starting another run.` : ""}{run.providerRunId ? ` · Apify run ${run.providerRunId}` : ""}</span>{run.status === "uncertain" && run.channel && <button type="button" className="quiet-button" onClick={() => { if (window.confirm("Check your provider and confirm the old request has stopped. Continue without resending this message?")) void api(`/api/automations/runs/${run.id}/resolve`, { method: "POST", body: JSON.stringify({ action: "continue" }) }).then(refreshRuns).catch((error) => setManualError(error instanceof Error ? error.message : "Could not continue this run.")); }}>Continue without resending</button>}{["running", "paused"].includes(run.status) && <button type="button" className="quiet-button" onClick={() => void api(`/api/automations/runs/${run.id}/${run.status === "paused" ? "resume" : "pause"}`, { method: "POST" }).then(refreshRuns).catch((error) => setManualError(error instanceof Error ? error.message : "Could not change this run."))}>{run.status === "paused" ? "Resume" : "Pause"}</button>}{!["completed", "failed", "stopped"].includes(run.status) && <button type="button" className="quiet-button" onClick={() => { if (window.confirm("Stop this workflow? A provider request already started may still complete.")) void api(`/api/automations/runs/${run.id}/stop`, { method: "POST" }).then(refreshRuns).catch((error) => setManualError(error instanceof Error ? error.message : "Could not stop this run.")); }}>Stop run</button>}{run.unresolved && <button type="button" className="quiet-button" onClick={() => { if (window.confirm("Have you checked the provider and confirmed the old server request has stopped? Acknowledging allows new runs and may result in duplicate activity.")) void api(`/api/automations/runs/${run.id}/resolve`, { method: "POST" }).then(refreshRuns).catch((error) => setManualError(error instanceof Error ? error.message : "Could not review this run.")); }}>Mark reviewed</button>}</div>)}
         {manualResults && <details className="flow-results" open><summary>Run results · {manualResults.length} node{manualResults.length === 1 ? "" : "s"}</summary>{manualResults.map((result, index) => <div key={`${result.nodeId}-${index}`}><b>{result.nodeId === "trigger" ? "Manual trigger" : nodes.find((node) => node.id === result.nodeId)?.step ? stepInfo[nodes.find((node) => node.id === result.nodeId)!.step!.type].title : result.nodeId}</b><pre>{JSON.stringify(result.outputs, null, 2)}</pre></div>)}</details>}
       </div>
-      <FlowContext.Provider value={{ draft, vault, selected: panel, onAdd: (id, port) => { setAddFrom({ id, port }); setPanel("add"); } }}>
+      <FlowContext.Provider value={{ draft, vault, emailProvider, selected: panel, onAdd: (id, port) => { setAddFrom({ id, port }); setPanel("add"); } }}>
         <div className="flow-board">
           <ReactFlow
             nodes={flowNodes}
@@ -6052,10 +6064,9 @@ function AutomationEditor({ automation, leads: allLeads, settings: allSettings, 
               {selectedTriggers.length > 1 && <p className="campaign-settings__hint">Showing actions available for every selected trigger.</p>}
               {availableSteps.length === 0 && <p className="campaign-settings__hint" role="status">No available nodes match your search.</p>}
               {availableSteps.map((type) => {
-                const Icon = stepInfo[type].icon;
                 return (
                   <button type="button" className="flow-option" key={type} onClick={() => addNode(type)}>
-                    <span className={`flow-option__icon flow-option__icon--${type === "if" ? "switch" : "action"}`} aria-hidden="true"><Icon size={18} /></span>
+                    <span className={`flow-option__icon flow-option__icon--${type === "if" ? "switch" : "action"}`} aria-hidden="true"><AutomationStepIcon type={type} emailProvider={emailProvider} /></span>
                     <span><b>{stepInfo[type].title}</b><small>{type === "if" ? "Goes down Yes or No, so each answer can lead somewhere different" : stepInfo[type].detail}</small></span>
                   </button>
                 );
@@ -7046,6 +7057,7 @@ function ResendSetupGuide({ saved }: { saved: boolean }) {
 
 function WhatsNew() {
   const releases = [
+    { version: "2.9.2", items: [{ title: "Automation provider logos", detail: "Recognize Apify, Twilio, and connected email providers at a glance." }, { title: "Apify token setup", detail: "Find where to create a token from Apify settings." }] },
     { version: "2.9.1", items: [{ title: "Automation templates", detail: "Start with editable workflows for finding leads, pacing texts, and emailing campaign reports." }, { title: "Full-screen automation editor", detail: "Expand the workflow canvas for more room to work." }] },
     { version: "2.9.0", items: [{ title: "Scheduled workflows", detail: "Build manual or scheduled workflows with Apify, lead imports and campaign reports." }, { title: "Drip and messaging", detail: "Pace batches, pause and resume runs, and review messages or provider requests that could not be confirmed." }] },
     { version: "2.8.0", items: [{ title: "Google Calendar connection", detail: "Calendar connections work more reliably after Google authorization, with clearer setup instructions and connection feedback." }] },
@@ -8219,7 +8231,40 @@ function ApifySettings() {
     } catch (error) { setMessage(error instanceof Error ? error.message : "Couldn't change Apify settings."); }
     finally { setBusy(false); }
   };
-  return <section className="settings-panel"><span className="panel-kicker">Integrations</span><h2>Apify</h2><p>Save an API token for this workspace. Apify may charge for Actor runs.</p><p>{configured ? "A token is saved." : "No token saved."}</p><div className="flow-step-settings"><label>API token<input type="password" autoComplete="off" value={token} onChange={(event) => setToken(event.target.value)} placeholder={configured ? "Enter a new token to replace it" : "Apify API token"} /></label></div><div className="settings-actions"><button type="button" className="primary-button" disabled={busy || !token.trim()} onClick={() => void change("PUT")}>Save token</button>{configured && <button type="button" className="quiet-button" disabled={busy} onClick={() => void change("DELETE")}>Remove token</button>}</div>{message && <p role="status">{message}</p>}</section>;
+  return (
+    <section className="settings-panel">
+      <span className="panel-kicker">Integrations</span>
+      <h2>Apify</h2>
+      <p>Save an API token for this workspace. Apify may charge for Actor runs.</p>
+      <p>{configured ? "A token is saved." : "No token saved."}</p>
+      <div className="flow-step-settings">
+        <label>
+          API token
+          <input
+            type="password"
+            autoComplete="off"
+            value={token}
+            onChange={(event) => setToken(event.target.value)}
+            placeholder={configured ? "Enter a new token to replace it" : "Apify API token"}
+            aria-describedby="apify-token-help"
+          />
+        </label>
+        <small id="apify-token-help">
+          <a className="text-link" href="https://apify.com?fpr=m9uj3e" target="_blank" rel="sponsored noopener noreferrer">
+            Open Apify (referral link)
+          </a>
+          {" and go to Console → Settings → API & Integrations. Create a token and paste it here."}
+        </small>
+        <div className="settings-form-actions">
+          <div>
+            <button type="button" className="primary-button" disabled={busy || !token.trim()} onClick={() => void change("PUT")}>Save token</button>
+          </div>
+          {configured && <button type="button" className="quiet-button" disabled={busy} onClick={() => void change("DELETE")}>Remove token</button>}
+        </div>
+      </div>
+      {message && <p role="status">{message}</p>}
+    </section>
+  );
 }
 
 function AiSettings({ ai, enabled, onRefresh, onNotice }: { ai: State["ai"]; enabled: boolean; onRefresh: () => Promise<unknown>; onNotice: (message: string) => void }) {
