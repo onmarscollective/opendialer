@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.9.2
+
+- Show provider logos in automation templates, the node picker, and the workflow canvas.
+- Add Apify token setup instructions and improve spacing around the save button.
+
 ## 2.9.1
 
 - Add editable templates for finding leads with Apify, pacing text messages, and emailing campaign reports.
