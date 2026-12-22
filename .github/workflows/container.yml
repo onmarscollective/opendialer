@@ -2,7 +2,7 @@ name: Build container
 
 on:
   push:
-    branches: [main, deploy/github-actions-container]
+    branches: [main]
   workflow_dispatch:
 
 permissions:
@@ -11,6 +11,7 @@ permissions:
 
 jobs:
   build:
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -23,4 +24,9 @@ jobs:
         with:
           context: .
           push: true
-          tags: ghcr.io/yogabayusavira/open-dialer:latest
+          tags: |
+            ghcr.io/${{ github.repository }}:latest
+            ghcr.io/${{ github.repository }}:sha-${{ github.sha }}
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
