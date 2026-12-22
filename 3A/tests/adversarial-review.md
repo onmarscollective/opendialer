@@ -1,0 +1,24 @@
+# Adversarial review — 1.0.0
+
+| Challenge | Result under the draft | Remaining dependency |
+|---|---|---|
+| Affiliate, broker or unaffiliated nominee supplies the insight | Indirect enablement, transfer restrictions and safeguards apply (§§3.1, 3.3–3.6). | Establish prohibited conduct or the basis for attribution. A corporate relationship alone is insufficient. |
+| Pool data so individual contributors disappear | Material contribution to the competing decision can preserve coverage (§2.2). | Attribution and materiality are fact-dependent. |
+| Route training through an outside processor | §4.4 requires specific permission for covered use and §3.3 allocates Representative responsibility. | Customer-specific training boundaries and later reuse must be tracked. |
+| Use licensed code from a private session | License rights prevail for code. Private usage context is assessed separately (§§2.1, 5.1). | Mixed evidence may require separating the sources. |
+| Call competitive product work ordinary service improvement | §4.1 preserves operational processing and bars competitive repurposing. | Integrated products may make substitution and purpose difficult to establish. |
+| Read historic logs after signing | Earlier data is covered only if expressly included. Prior claims under other terms survive (§1.2). | Legacy data and downstream models may be costly to segregate. |
+| Change web terms or an incorporated link | Effective agreement identifying the change is required (§10.1). | Keep the actual accepted copy. |
+| Turn signup into a bespoke 3A paperwork requirement | §1.1 accepts effective incorporation into standard terms, with scope and parties ascertainable from existing records. §1.4 separates developer adoption from contractual coverage. | A provider may have its own procurement process. The standard requires no separate form, repository proof or signature. |
+| Reject review or demand disclosure of other tenants | §6.2 limits review scope and preserves available relief. | Selecting a reviewer can stall. Document evidence and time sensitivity. |
+| Keep data in a backup or mixed model after termination | §7.2 restricts backup use and requires derived-system remediation. | Agree operational timeframes where remediation cannot be immediate. |
+| Use a nominal cap, loss exclusion, service-credit remedy or short contractual deadline | §8.2 rejects automatic inheritance and excludes core claims even from an express election. | Applicable law still governs proof, quantum, statutory deadlines and available remedies. |
+| Sell only the data or move it to the acquirer | Transfer remains subject to use restrictions. Assignment does not authorise new use (§§3, 4.3, 10.2). | Transaction participants may need separate authorisations. |
+| Divest or dissolve an intermediary after misconduct | Corporate changes do not themselves extinguish Provider’s obligations or accrued liabilities (§10.5). | Mandatory law and the applicable assignment rules still govern. The clause does not automatically bind a non-party. |
+| Infer misuse from two similar features | Similarity alone does not establish use (§2.4). Evidence comes from scoped assurance and review (§6). | Private decisions may yield little evidence even with reasonable controls. |
+| Use private signals to negotiate against a supplier without offering a substitute | §2.4 may not apply, but §3.2 still requires a permitted basis for handling. | This is a competitive-use standard, so other commercial conflicts may require separate terms. |
+| Use private results merely to select a model or to generate synthetic examples | §4.4 reaches assessment, selection and transfer independently of whether the finished system discloses the original data. | Enforceability depends in part on retained records of inputs, purpose and use. |
+| Split private signals among multiple customers to defeat individual materiality | §2.2(b) permits collective assessment of materially similar inputs where the resulting signal or capability is substantially influenced. | Trace inputs and general operational statistics alone do not establish qualifying materiality. |
+| Claim platform bundle cannot compete with a whole product | §2.4(a) covers substitution for a material feature. §2.4(b) addresses specific emerging opportunities. | Evidence must connect the material use to the feature or commercial opportunity. |
+| Resist enforcement on procedural grounds | §6.2 provides evidence and reviewer stages without making either a condition to relief. §8.1 preserves urgent proceedings. | A court or arbitrator controls available discovery, orders and confidentiality safeguards. |
+| Invoke model inseparability at termination | §7.2 requires restricted access and use, a dated remediation plan and verified removal, isolation or retirement. | No assumption that technical unlearning is possible. Verification must show the restriction is effective. |

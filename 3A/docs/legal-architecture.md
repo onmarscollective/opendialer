@@ -1,0 +1,26 @@
+# Legal architecture and research
+
+3A starts with a repository notice of the publisher’s position on competitive use and provides standard terms for providers that incorporate them into existing service agreements. The notice itself does not change those agreements or software licenses. Privity, authority, consideration where required, notice and assent are jurisdiction-specific. The contracting customer may not own every user's information or have authority to consent to its use. Providers can undertake obligations concerning their own disclosures and subcontractors, subject to agreed scope.
+
+## Sources and relevance
+
+- [Common Paper mutual NDA](https://commonpaper.com/standards/mutual-nda/1.0): a confidentiality form with context-based identification and a cover page. It does not automatically address all non-public telemetry or competitive exploitation.
+- [Common Paper cloud agreement](https://commonpaper.com/wp-content/uploads/2022/07/Common-Paper-Cloud-Service-Agreement-v1-cover-page-and-standard-terms.pdf): a cover page incorporating identified standard terms illustrates scalable adoption. 3A needs its own scope and precedence.
+- [U.S. E-SIGN Act, 15 USC § 7001](https://www.law.cornell.edu/uscode/text/15/7001): electronic form alone is not a ground for denying legal effect in covered transactions; other formation requirements remain.
+- [18 USC § 1839](https://www.law.cornell.edu/uscode/text/18/1839): the U.S. trade-secret definition requires secrecy measures and economic value from secrecy. Contractual information may be broader; statutory status cannot be assumed.
+- [EU Directive 2016/943, articles 2–4](https://eur-lex.europa.eu/legal-content/EN/ALL/?uri=CELEX:32016L0943): trade-secret criteria and lawful independent discovery. Implementation varies by member state; contract and statutory rules are distinct.
+- The [license compatibility review](license-compatibility.md) applies the Open Source Definition and the MIT, Apache 2.0, GPLv3 and AGPLv3 texts to actual distribution and service boundaries.
+- [CSA Cloud Controls Matrix](https://cloudsecurityalliance.org/artifacts/cloud-controls-matrix-v4-1): a security-control and assessment comparator, not a contract or substitute for 3A obligations.
+
+- [Berman v. Freedom Financial Network](https://cdn.ca9.uscourts.gov/datastore/opinions/2022/04/05/20-16900.pdf): a U.S. consumer case illustrating the need to connect conspicuous terms with an affirmative act of assent. Its holding is not a universal formation rule.
+- [Douglas v. U.S. District Court](https://cdn.ca9.uscourts.gov/datastore/opinions/2007/07/18/0675424.pdf): a U.S. service-contract amendment case illustrating the risk of simply posting revised terms without adequate notice and assent. Existing-customer rollout depends on applicable law and the actual agreement.
+- [GDPR, articles 5 and 28](https://eur-lex.europa.eu/eli/reg/2016/679/oj): purpose limitation and processor obligations can independently constrain a covered use. 3A does not substitute for the required processing terms.
+- [EU Data Act, article 13](https://eur-lex.europa.eu/eli/reg/2023/2854/oj/eng): check whether unilaterally imposed business terms about data access, use, liability or remedies fall within its unfair-terms rule.
+
+## Decisions and transaction review
+
+Section 2.2 uses a substantial-influence test for pooled commercial signals and capabilities. Section 2.4 reaches material feature substitution and exploitation of private information tied to a specific commercial opportunity. Section 4.4 separately requires purpose-specific permission for model and system development beyond the stated Service operations and Customer-confined processing. Outcomes depend on the provenance and actual use of the information, the connection to the activity and the purpose for which any permission was granted.
+
+Version 1.0.0 uses prospective coverage by default. The Service Agreement can expressly include historical holdings. Standard service terms and existing order or account records can identify the Service, version and effective date. Effective incorporation depends on law and the applicable contracting process. Section 8.2 leaves recovery to applicable law unless an eligible restriction is expressly elected. Core claims remain outside contractual limitations, including non-deliberate unauthorised Competitive Exploitation if proved. Proof of liability does not determine the amount or availability of recovery. The [UK Unfair Contract Terms Act, Part I](https://www.legislation.gov.uk/ukpga/1977/50/part/I) and [Delaware Chancery discussion of contractual fraud](https://courts.delaware.gov/Opinions/Download.aspx?id=323200) illustrate why the scope of contractual limits and public policy must be assessed under governing law.
+
+Before adopting, review governing law, formation and authority, competition law, privacy, employment and mandatory sector rules as applicable. Check assignment and historic data authority. Compare any expressly elected liability restriction with the remedies and financial exposure. For providers, confirm that subcontractor terms, evidence, review and derived-system deletion are feasible. The standard defines a baseline and has not been jurisdictionally validated or tested in provider procurement.
